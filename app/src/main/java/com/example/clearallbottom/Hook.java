@@ -169,6 +169,9 @@ public class Hook implements IXposedHookLoadPackage {
     private static boolean axSwallow;
     /** The card being pulled sideways, how far it is, and the settle / fly-away animation. */
     private static View dragCard;
+    /** A card we flew away and asked the launcher to remove: stays hidden until it is gone. */
+    private static View dismissedCard;
+    private static long dismissedAt;
     private static float dragOff, animFrom, animTo;
     private static long animStart;
     private static boolean dragAnimating;
@@ -774,7 +777,15 @@ public class Hook implements IXposedHookLoadPackage {
             vTop = Layouts.v(p, style == Prefs.STYLE_SLIM ? "sl_top"
                     : style == Prefs.STYLE_WHEEL ? "wheel_top" : "vl_top") > 0f;
         }
-        sidewaysDrag = strip && (axSwallow || dragAnimating);
+        if (dismissedCard != null && (dismissedCard.getParent() != rv
+                || SystemClock.uptimeMillis() - dismissedAt > 1800L)) {
+            if (dragCard == dismissedCard) {
+                dragCard = null;
+                dragOff = 0f;
+            }
+            dismissedCard = null;
+        }
+        sidewaysDrag = strip && (axSwallow || dragAnimating || dismissedCard != null);
         if (debugOn && sidewaysDrag) {
             long nowL = SystemClock.uptimeMillis();
             dbg("LAYOUT dt=" + (nowL - lastLayoutLog) + "ms scrollX=" + rv.getScrollX()
@@ -835,7 +846,9 @@ public class Hook implements IXposedHookLoadPackage {
                 showThumb(c);
             }
         }
-        if (sidewaysDrag && (axSwallow || dragAnimating)) rv.postInvalidateOnAnimation();
+        if (sidewaysDrag && (axSwallow || dragAnimating || dismissedCard != null)) {
+            rv.postInvalidateOnAnimation();
+        }
         sidewaysDrag = false;
     }
 
@@ -954,6 +967,7 @@ public class Hook implements IXposedHookLoadPackage {
                 off = currentDragOff();
                 float w = Math.max(1f, v.getWidth());
                 dragFade = Math.max(0.25f, 1f - Math.abs(off) / (w * 1.1f));
+                if (v == dismissedCard && !dragAnimating) dragFade = 0f; // keep it hidden until removed
             }
             v.setTranslationX(dx + off);
             v.setTranslationY(dy);
@@ -1577,6 +1591,10 @@ public class Hook implements IXposedHookLoadPackage {
         animTo = dismiss ? Math.signum(off == 0f ? vx : off) * w * 1.15f : 0f;
         animStart = SystemClock.uptimeMillis();
         dragAnimating = true;
+        if (dismiss) {
+            dismissedCard = card;
+            dismissedAt = animStart;
+        }
         if (debugOn) {
             dbg("SIDE end off=" + off + " vx=" + vx + " dismiss=" + dismiss + " w=" + w);
         }
@@ -1591,9 +1609,7 @@ public class Hook implements IXposedHookLoadPackage {
                         } catch (Throwable t) {
                             XposedBridge.log(TAG + "dismissTask: " + t);
                         }
-                        dragAnimating = false;
-                        dragCard = null;
-                        dragOff = 0f;
+                        // the card stays hidden (dismissedCard) until the launcher has removed it
                     }
                 }, SETTLE_MS + 20L);
             }
