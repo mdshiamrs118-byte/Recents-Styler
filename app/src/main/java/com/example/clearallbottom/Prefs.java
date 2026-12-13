@@ -63,6 +63,8 @@ public final class Prefs {
     public static final String K_TRANS_ON = "trans_on";
     public static final String K_TRANS_MS = "trans_ms";
     public static final String ACTION_LOCK = "com.example.clearallbottom.LOCK";
+    public static final String ACTION_LOG = "com.example.clearallbottom.LOG";
+    public static final String LOG_FILE = "debug-log.txt";
     public static final String K_RAM_ON = "ram_on";
     public static final String K_RAM_BOTTOM = "ram_bottom";
     public static final String K_RAM_OFFSET = "ram_offset_dp";

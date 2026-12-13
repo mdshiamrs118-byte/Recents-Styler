@@ -1315,6 +1315,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static final StringBuilder LOGB = new StringBuilder();
     private static long lastLayoutLog;
     private static boolean logHeaderDone;
+    private static volatile Context logCtx;
 
     private static void dbg(String line) {
         if (!debugOn) return;
@@ -1336,6 +1337,22 @@ public class Hook implements IXposedHookLoadPackage {
             public void run() {
                 try {
                     XposedBridge.log(TAG + "debug log:\n" + text);
+                } catch (Throwable ignored) {
+                }
+                // to the module app, so its Copy log button can show it
+                try {
+                    Context cx = logCtx;
+                    String tk = token;
+                    if (cx != null && tk != null) {
+                        for (int i = 0; i < text.length(); i += 30000) {
+                            Intent in = new Intent(Prefs.ACTION_LOG);
+                            in.setClassName(Prefs.PKG, Prefs.PKG + ".CleanReceiver");
+                            in.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+                            in.putExtra("token", tk);
+                            in.putExtra("t", text.substring(i, Math.min(text.length(), i + 30000)));
+                            cx.sendBroadcast(in);
+                        }
+                    }
                 } catch (Throwable ignored) {
                 }
                 String[] paths = {"/sdcard/Download/ClearAllBottom-log.txt",
@@ -1396,6 +1413,7 @@ public class Hook implements IXposedHookLoadPackage {
             axDead = 0.5f * ViewConfiguration.get(((View) param.thisObject).getContext())
                     .getScaledTouchSlop();
             if (debugOn) {
+                logCtx = ((View) param.thisObject).getContext().getApplicationContext();
                 if (!logHeaderDone) {
                     logHeaderDone = true;
                     View vv = (View) param.thisObject;

@@ -565,10 +565,57 @@ public class MainActivity extends Activity {
         c = newCard();
         cardTitle(c, "Debug");
         toggle(c, Prefs.K_DEBUG, "Debug log",
-                "Records every swipe in Recents (touch points and card movement) to "
-                        + "Download/ClearAllBottom-log.txt and the LSPosed module log. "
-                        + "Turn it off when you are done.",
+                "Records every swipe in Recents (touch points and card movement). "
+                        + "Swipe a few times, then tap Copy log. Turn it off when you are done.",
                 Prefs.D_DEBUG);
+        addButton(c, makeButton("Copy log", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyDebugLog();
+            }
+        }));
+        addButton(c, makeButton("Clear log", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new java.io.File(getFilesDir(), Prefs.LOG_FILE).delete();
+                android.widget.Toast.makeText(MainActivity.this, "Log cleared",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }));
+    }
+
+    /** Puts the (last part of the) debug log on the clipboard. */
+    private void copyDebugLog() {
+        java.io.File f = new java.io.File(getFilesDir(), Prefs.LOG_FILE);
+        if (!f.exists() || f.length() == 0) {
+            android.widget.Toast.makeText(this,
+                    "No log yet: turn on Debug log, swipe in Recents, then try again",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            long max = 350000L;
+            long len = f.length();
+            java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
+            long start = Math.max(0L, len - max);
+            byte[] buf = new byte[(int) (len - start)];
+            raf.seek(start);
+            raf.readFully(buf);
+            raf.close();
+            String text = new String(buf, "UTF-8");
+            if (start > 0) {
+                int nl = text.indexOf('\n');
+                text = "(older part of the log cut)\n" + (nl >= 0 ? text.substring(nl + 1) : text);
+            }
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("ClearAllBottom log", text));
+            android.widget.Toast.makeText(this, "Log copied (" + (text.length() / 1024) + " KB)",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Throwable t) {
+            android.widget.Toast.makeText(this, "Could not read the log: " + t,
+                    android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     private void paintStyleTiles(int selected) {

@@ -27,6 +27,11 @@ public class CleanReceiver extends BroadcastReceiver {
         String token = sp.getString(Prefs.K_TOKEN, null);
         if (token == null || !token.equals(in.getStringExtra("token"))) return;
 
+        if (Prefs.ACTION_LOG.equals(in.getAction())) {
+            appendLog(ctx, in.getStringExtra("t"));
+            return;
+        }
+
         Set<String> protectedSet = new HashSet<>();
         String raw = sp.getString(Prefs.K_PROTECTED, "");
         if (raw != null) {
@@ -88,6 +93,19 @@ public class CleanReceiver extends BroadcastReceiver {
             return ctx.getSharedPreferences(Prefs.NAME, Context.MODE_WORLD_READABLE);
         } catch (SecurityException e) {
             return ctx.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE);
+        }
+    }
+
+    /** Debug log lines sent by the launcher hook: kept in the app's own files for the Copy button. */
+    private static void appendLog(Context ctx, String text) {
+        if (text == null || text.length() == 0) return;
+        try {
+            java.io.File f = new java.io.File(ctx.getFilesDir(), Prefs.LOG_FILE);
+            if (f.length() > 2000000L) f.delete();
+            java.io.FileOutputStream o = new java.io.FileOutputStream(f, true);
+            o.write(text.getBytes("UTF-8"));
+            o.close();
+        } catch (Throwable ignored) {
         }
     }
 
