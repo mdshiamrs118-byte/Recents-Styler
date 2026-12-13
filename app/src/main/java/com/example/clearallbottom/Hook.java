@@ -158,6 +158,10 @@ public class Hook implements IXposedHookLoadPackage {
     private static volatile java.lang.ref.WeakReference<ViewGroup> recentsRef;
     private static boolean axisSwap;
     private static float axDownX, axDownY, axDead;
+    /** 0 = undecided, 1 = scrolling rows, 2 = pulling a card away (locked for the gesture). */
+    private static int axMode;
+    /** How much the launcher's swipe-away distance is stretched per px of sideways finger travel. */
+    private static final float DISMISS_GAIN = 2f;
     private static volatile float dragSign = -1f;
     private static volatile long dismissUntil;
     private static boolean sidewaysDrag;
@@ -927,7 +931,7 @@ public class Hook implements IXposedHookLoadPackage {
         v.setScaleY(bSY * sy);
         if (sidewaysDrag) {
             // strip styles: the launcher's "swipe a card away" (vertical) shows up sideways
-            v.setTranslationX(dx + Math.abs(bTY) * dragSign);
+            v.setTranslationX(dx + Math.abs(bTY) / DISMISS_GAIN * dragSign);
             v.setTranslationY(dy);
         } else {
             v.setTranslationX(dx); // absolute (already includes the launcher's own translation)
@@ -1328,6 +1332,7 @@ public class Hook implements IXposedHookLoadPackage {
             axisSwap = Layouts.usesClip(style) && style != Prefs.STYLE_ORIGINAL && recentsActive();
             axDownX = ev.getX();
             axDownY = ev.getY();
+            axMode = 0;
             axDead = 0.5f * ViewConfiguration.get(((View) param.thisObject).getContext())
                     .getScaledTouchSlop();
         }
@@ -1336,16 +1341,31 @@ public class Hook implements IXposedHookLoadPackage {
         MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
         MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[n];
         float sgn = (vTop ? -1f : 1f) * vGain;
+        if (axMode == 0 && n > 0) {
+            float mx = ev.getX(0) - axDownX, my = ev.getY(0) - axDownY;
+            if (Math.max(Math.abs(mx), Math.abs(my)) > axDead * 2f) {
+                axMode = Math.abs(mx) > Math.abs(my) ? 2 : 1;
+            }
+        }
         for (int i = 0; i < n; i++) {
             pp[i] = new MotionEvent.PointerProperties();
             pc[i] = new MotionEvent.PointerCoords();
             ev.getPointerProperties(i, pp[i]);
             ev.getPointerCoords(i, pc[i]);
             float dx = pc[i].x - axDownX, dy = pc[i].y - axDownY;
-            if (i == 0 && Math.abs(dx) > 1f) dragSign = Math.signum(dx);
-            // small wobbles (taps) are left alone; beyond that:
-            pc[i].x = axDownX + sgn * Math.signum(dy) * Math.max(0f, Math.abs(dy) - axDead);
-            pc[i].y = axDownY - Math.max(0f, Math.abs(dx) - axDead); // either side pulls the card away
+            // the gesture sticks to one axis once it has picked one, so wobble along the other
+            // axis can't turn a swipe-away into a scroll (or the reverse)
+            if (axMode == 1) {
+                pc[i].x = axDownX + sgn * Math.signum(dy) * Math.max(0f, Math.abs(dy) - axDead);
+                pc[i].y = axDownY;
+            } else if (axMode == 2) {
+                if (i == 0 && Math.abs(dx) > axDead) dragSign = Math.signum(dx);
+                pc[i].x = axDownX;
+                pc[i].y = axDownY - DISMISS_GAIN * Math.max(0f, Math.abs(dx) - axDead);
+            } else {
+                pc[i].x = axDownX;
+                pc[i].y = axDownY;
+            }
         }
         MotionEvent t = MotionEvent.obtain(ev.getDownTime(), ev.getEventTime(), ev.getAction(), n,
                 pp, pc, ev.getMetaState(), ev.getButtonState(), ev.getXPrecision(),
