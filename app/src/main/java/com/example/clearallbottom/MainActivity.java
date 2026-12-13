@@ -561,6 +561,14 @@ public class MainActivity extends Activity {
         toggle(c, Prefs.K_ICON_POPUP, "App icon popup",
                 "Tap an app icon for freeform, split screen, app info and lock",
                 Prefs.D_ICON_POPUP);
+
+        c = newCard();
+        cardTitle(c, "Debug");
+        toggle(c, Prefs.K_DEBUG, "Debug log",
+                "Records every swipe in Recents (touch points and card movement) to "
+                        + "Download/ClearAllBottom-log.txt and the LSPosed module log. "
+                        + "Turn it off when you are done.",
+                Prefs.D_DEBUG);
     }
 
     private void paintStyleTiles(int selected) {

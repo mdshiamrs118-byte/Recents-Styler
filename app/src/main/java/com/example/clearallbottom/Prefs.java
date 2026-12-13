@@ -38,6 +38,7 @@ public final class Prefs {
     public static final String K_INVERT = "invert_tilt";
     public static final String K_FLAT = "flat_tilt";
     public static final String K_TAP_HOME = "tap_home";
+    public static final String K_DEBUG = "debug_log";
     public static final String K_BTN_ON = "btn_custom";
     public static final String K_BTN_TEXT = "btn_text";
     public static final String K_BTN_TEXT_COLOR = "btn_text_color";
@@ -92,6 +93,7 @@ public final class Prefs {
     public static final boolean D_INVERT = false;
     public static final boolean D_FLAT = false;
     public static final boolean D_TAP_HOME = true;
+    public static final boolean D_DEBUG = false;
     public static final boolean D_BTN_ON = true;
     public static final String D_BTN_TEXT = "";            // empty = launcher's own label
     public static final int D_BTN_TEXT_COLOR = 0xFFFFFFFF;

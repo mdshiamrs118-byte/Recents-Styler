@@ -19,6 +19,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -84,6 +85,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static volatile boolean pinClear = Prefs.D_PIN;
     private static volatile boolean flatTilt = Prefs.D_FLAT;
     private static volatile boolean tapHome = Prefs.D_TAP_HOME;
+    private static volatile boolean debugOn = Prefs.D_DEBUG;
     private static volatile boolean btnOn = Prefs.D_BTN_ON;
     private static volatile String btnText = Prefs.D_BTN_TEXT;
     private static volatile int btnTextColor = Prefs.D_BTN_TEXT_COLOR;
@@ -223,6 +225,7 @@ public class Hook implements IXposedHookLoadPackage {
         pinClear = xp.getBoolean(Prefs.K_PIN, Prefs.D_PIN);
         flatTilt = xp.getBoolean(Prefs.K_FLAT, Prefs.D_FLAT);
         tapHome = xp.getBoolean(Prefs.K_TAP_HOME, Prefs.D_TAP_HOME);
+        debugOn = xp.getBoolean(Prefs.K_DEBUG, Prefs.D_DEBUG);
         btnOn = xp.getBoolean(Prefs.K_BTN_ON, Prefs.D_BTN_ON);
         String bt = xp.getString(Prefs.K_BTN_TEXT, Prefs.D_BTN_TEXT);
         btnText = bt == null ? "" : bt;
@@ -765,6 +768,12 @@ public class Hook implements IXposedHookLoadPackage {
                     : style == Prefs.STYLE_WHEEL ? "wheel_top" : "vl_top") > 0f;
         }
         sidewaysDrag = strip && (axisSwap || SystemClock.uptimeMillis() < dismissUntil);
+        if (debugOn && sidewaysDrag) {
+            long nowL = SystemClock.uptimeMillis();
+            dbg("LAYOUT dt=" + (nowL - lastLayoutLog) + "ms scrollX=" + rv.getScrollX()
+                    + " cards=" + cards.size() + " mode=" + axMode);
+            lastLayoutLog = nowL;
+        }
 
         for (View c : cards) {
             float tLayout = (c.getLeft() + c.getWidth() / 2f - rv.getScrollX() - rvCenter) / step;
@@ -819,6 +828,7 @@ public class Hook implements IXposedHookLoadPackage {
                 showThumb(c);
             }
         }
+        if (debugOn && !axisSwap && SystemClock.uptimeMillis() >= dismissUntil) flushLog();
         sidewaysDrag = false;
     }
 
@@ -930,6 +940,12 @@ public class Hook implements IXposedHookLoadPackage {
         v.setScaleX(bSX * sx);
         v.setScaleY(bSY * sy);
         if (sidewaysDrag) {
+            if (debugOn && (Math.abs(bTY) > 0.5f || v.getTranslationY() != s[6])) {
+                dbg("CARD left=" + v.getLeft() + " curTY=" + v.getTranslationY() + " lastWroteTY="
+                        + s[6] + " launcherTY(base)=" + bTY + " curTX=" + curTX + " writeTX="
+                        + (dx + Math.abs(bTY) / DISMISS_GAIN * dragSign) + " writeTY=" + dy
+                        + " alpha=" + v.getAlpha());
+            }
             // strip styles: the launcher's "swipe a card away" (vertical) shows up sideways
             v.setTranslationX(dx + Math.abs(bTY) / DISMISS_GAIN * dragSign);
             v.setTranslationY(dy);
@@ -1295,6 +1311,50 @@ public class Hook implements IXposedHookLoadPackage {
         return false;
     }
 
+    // ---- debug log (Debug switch in the app) ----
+    private static final StringBuilder LOGB = new StringBuilder();
+    private static long lastLayoutLog;
+    private static boolean logHeaderDone;
+
+    private static void dbg(String line) {
+        if (!debugOn) return;
+        synchronized (LOGB) {
+            LOGB.append(SystemClock.uptimeMillis()).append(' ').append(line).append('\n');
+            if (LOGB.length() > 60000) flushLog();
+        }
+    }
+
+    private static void flushLog() {
+        final String text;
+        synchronized (LOGB) {
+            if (LOGB.length() == 0) return;
+            text = LOGB.toString();
+            LOGB.setLength(0);
+        }
+        new Thread() {
+            @Override
+            public void run() {
+                try {
+                    XposedBridge.log(TAG + "debug log:\n" + text);
+                } catch (Throwable ignored) {
+                }
+                String[] paths = {"/sdcard/Download/ClearAllBottom-log.txt",
+                        "/data/local/tmp/ClearAllBottom-log.txt"};
+                for (String path : paths) {
+                    try {
+                        java.io.File f = new java.io.File(path);
+                        if (f.length() > 3000000L) f.delete();
+                        java.io.FileWriter w = new java.io.FileWriter(f, true);
+                        w.write(text);
+                        w.close();
+                        return;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }.start();
+    }
+
     private static boolean isDragLayer(Class<?> k) {
         for (; k != null && k != ViewGroup.class; k = k.getSuperclass()) {
             if (k.getName().endsWith("DragLayer")) return true;
@@ -1335,6 +1395,34 @@ public class Hook implements IXposedHookLoadPackage {
             axMode = 0;
             axDead = 0.5f * ViewConfiguration.get(((View) param.thisObject).getContext())
                     .getScaledTouchSlop();
+            if (debugOn) {
+                if (!logHeaderDone) {
+                    logHeaderDone = true;
+                    View vv = (View) param.thisObject;
+                    float hz = 0f;
+                    try {
+                        hz = vv.getDisplay().getRefreshRate();
+                    } catch (Throwable ignored) {
+                    }
+                    dbg("HEADER model=" + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT + " hz=" + hz
+                            + " density=" + vv.getResources().getDisplayMetrics().density);
+                }
+                java.lang.ref.WeakReference<ViewGroup> rr = recentsRef;
+                ViewGroup rvx = rr == null ? null : rr.get();
+                dbg("DOWN style=" + style + " swap=" + axisSwap + " recentsActive=" + recentsActive()
+                        + " rv=" + (rvx == null ? "none" : rvx.getWidth() + "x" + rvx.getHeight()
+                        + " scrollX=" + rvx.getScrollX()) + " gain=" + vGain + " top=" + vTop
+                        + " dismissGain=" + DISMISS_GAIN + " dead=" + axDead + " xy=" + axDownX
+                        + "," + axDownY);
+            }
+        }
+        if (debugOn && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
+            ((View) param.thisObject).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    flushLog();
+                }
+            }, 1000L);
         }
         if (!axisSwap) return;
         int n = ev.getPointerCount();
@@ -1373,9 +1461,18 @@ public class Hook implements IXposedHookLoadPackage {
                 ev.getFlags());
         param.args[0] = t;
         param.setObjectExtra("swapEv", t);
+        if (debugOn) {
+            dbg((action == MotionEvent.ACTION_MOVE ? "M" : "EV" + action) + " mode=" + axMode
+                    + " age=" + (SystemClock.uptimeMillis() - ev.getEventTime()) + "ms hist="
+                    + ev.getHistorySize() + " raw=" + ev.getX() + "," + ev.getY() + " out="
+                    + t.getX() + "," + t.getY() + " ptrs=" + n);
+        }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             axisSwap = false;
             dismissUntil = SystemClock.uptimeMillis() + 700L;
+            if (debugOn) {
+                dbg("END mode=" + axMode + " dragSign=" + dragSign);
+            }
         }
     }
 
@@ -1461,6 +1558,12 @@ public class Hook implements IXposedHookLoadPackage {
                             downTarget = downIconCard != null ? downIconCard
                                     : (downMenu != null || downHeader) ? null
                                     : cardAt(rv, downX, downY);
+                            if (debugOn) {
+                                dbg("RVDOWN hitCard=" + (downTarget == null ? "none"
+                                        : "left=" + downTarget.getLeft() + " ty="
+                                        + downTarget.getTranslationY()) + " header=" + downHeader
+                                        + " icon=" + (downIconCard != null));
+                            }
                         } else if (tapActive) {
                             if (action == MotionEvent.ACTION_MOVE) {
                                 if (Math.hypot(ev.getX() - downX, ev.getY() - downY) > slop) {
