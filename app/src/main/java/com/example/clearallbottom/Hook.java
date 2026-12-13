@@ -398,6 +398,7 @@ public class Hook implements IXposedHookLoadPackage {
                             ViewGroup rv = (ViewGroup) param.thisObject;
                             apply(rv);
                             applyIcons(rv);
+                            scheduleIconSettle(rv);
                             if (style == Prefs.STYLE_ORIGINAL) {
                                 restoreAll(rv);
                                 return; // stock drawing; button is drawn in afterHook
@@ -1139,12 +1140,29 @@ public class Hook implements IXposedHookLoadPackage {
         float sAvg = (Math.abs(v.getScaleX()) + Math.abs(v.getScaleY())) / 2f;
         if (sAvg < 0.05f) sAvg = 1f;
         RectF win = new RectF(cb);
-        float rad = Math.min(Layouts.windowRadiusDp(style, curParams) * d / sAvg,
-                Math.min(win.width(), win.height()) / 2f);
-        float topRad = (slim || style == Prefs.STYLE_GRID) ? rad : Math.min(rad, 6f * d / sAvg);
         Path path = new Path();
-        path.addRoundRect(win, new float[]{topRad, topRad, topRad, topRad, rad, rad, rad, rad},
-                Path.Direction.CW);
+        if (style == Prefs.STYLE_GRID) {
+            // a cropped Grid card must look like the card itself: the same corner radius as its
+            // thumbnail (in the card's own pixels), with the top corners where the thumbnail's are
+            View th = findThumb(v);
+            float r = th == null ? Float.NaN : getF(th, "mCornerRadius");
+            if (Float.isNaN(r) || r <= 0f) r = (radiusDp > 0 ? radiusDp : 16) * d;
+            float tt = th == null ? 0f : Math.max(0f, th.getTop());
+            RectF body = new RectF(win.left, Math.max(win.top, tt), win.right, win.bottom);
+            r = Math.min(r, Math.min(body.width(), body.height()) / 2f);
+            path.addRoundRect(body, r, r, Path.Direction.CW);
+            if (tt > win.top) { // the strip above the thumbnail (the app icon) stays whole
+                Path band = new Path();
+                band.addRect(win.left, win.top, win.right, tt, Path.Direction.CW);
+                path.op(band, Path.Op.UNION);
+            }
+        } else {
+            float rad = Math.min(Layouts.windowRadiusDp(style, curParams) * d / sAvg,
+                    Math.min(win.width(), win.height()) / 2f);
+            float topRad = slim ? rad : Math.min(rad, 6f * d / sAvg);
+            path.addRoundRect(win, new float[]{topRad, topRad, topRad, topRad, rad, rad, rad, rad},
+                    Path.Direction.CW);
+        }
         int save = canvas.save();
         canvas.concat(full);
         canvas.clipPath(path);
@@ -1367,9 +1385,10 @@ public class Hook implements IXposedHookLoadPackage {
     }
 
     /** Size, shape, rotation, position and opacity of the app icon on every card. */
-    private static void applyIcons(ViewGroup rv) {
+    private static boolean applyIcons(ViewGroup rv) {
+        boolean changed = false;
         boolean custom = iconCustom();
-        if (!custom && ICON_STATE.isEmpty() && ICON_SHAPE.isEmpty()) return;
+        if (!custom && ICON_STATE.isEmpty() && ICON_SHAPE.isEmpty()) return false;
         float d = rv.getResources().getDisplayMetrics().density;
         for (int i = 0; i < rv.getChildCount(); i++) {
             View card = rv.getChildAt(i);
@@ -1384,6 +1403,10 @@ public class Hook implements IXposedHookLoadPackage {
             if (st == null) {
                 st = new float[]{Float.NaN, 1f, Float.NaN, 1f, Float.NaN, 0f, Float.NaN, 0f};
                 ICON_STATE.put(ic, st);
+            }
+            if (ic.getScaleX() != st[0] || ic.getAlpha() != st[2]
+                    || ic.getTranslationX() != st[4] || ic.getTranslationY() != st[6]) {
+                changed = true; // the launcher wrote something since we last did
             }
             // what the launcher itself wants (it animates these during transitions)
             float bs = ic.getScaleX() == st[0] ? st[1] : ic.getScaleX();
@@ -1407,6 +1430,37 @@ public class Hook implements IXposedHookLoadPackage {
             st[7] = by;
             applyIconShape(ic);
         }
+        return changed;
+    }
+
+    private static boolean iconSettlePending;
+    private static int iconSettleTries;
+
+    /**
+     * The launcher writes the icon's own scale / alpha late (when its open animation ends) and
+     * nothing redraws after that, so the first card kept the stock icon until the next swipe.
+     * Re-applies the settings a moment after drawing stopped, until the launcher stops writing.
+     */
+    private static void scheduleIconSettle(final ViewGroup rv) {
+        if (iconSettlePending || !iconCustom()) return;
+        iconSettlePending = true;
+        iconSettleTries = 0;
+        rv.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                iconSettlePending = false;
+                try {
+                    boolean changed = applyIcons(rv);
+                    rv.invalidate();
+                    if ((changed || iconSettleTries == 0) && ++iconSettleTries < 8) {
+                        iconSettlePending = true;
+                        rv.postDelayed(this, 120L);
+                    }
+                } catch (Throwable t) {
+                    logOnce("icon settle: " + t);
+                }
+            }
+        }, 150L);
     }
 
     private static void applyIconShape(View ic) {
@@ -2828,6 +2882,7 @@ public class Hook implements IXposedHookLoadPackage {
             refreshCfg();
             ViewGroup rv = (ViewGroup) thiz;
             ensurePreDraw(rv);
+            applyIcons(rv);
             View b = findButton(rv);
             if (b != null) place(rv, b);
         } catch (Throwable t) {
