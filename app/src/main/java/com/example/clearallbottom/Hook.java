@@ -162,11 +162,18 @@ public class Hook implements IXposedHookLoadPackage {
     private static float axDownX, axDownY, axDead;
     /** 0 = undecided, 1 = scrolling rows, 2 = pulling a card away (locked for the gesture). */
     private static int axMode;
-    /** How much the launcher's swipe-away distance is stretched per px of sideways finger travel. */
-    private static final float DISMISS_GAIN = 2f;
-    private static volatile float dragSign = -1f;
-    private static volatile long dismissUntil;
     private static boolean sidewaysDrag;
+    /** True once the drag layer's hook handles the axis swap (the panel's own hook then stays out). */
+    private static boolean dragOwns;
+    /** A sideways swipe is being handled by us (the launcher got a CANCEL and sees nothing more). */
+    private static boolean axSwallow;
+    /** The card being pulled sideways, how far it is, and the settle / fly-away animation. */
+    private static View dragCard;
+    private static float dragOff, animFrom, animTo;
+    private static long animStart;
+    private static boolean dragAnimating;
+    private static android.view.VelocityTracker axVt;
+    private static final long SETTLE_MS = 220L;
     private static long lastSwapKey = Long.MIN_VALUE;
     private static final Set<View> PIVOTED =
             Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
@@ -767,7 +774,7 @@ public class Hook implements IXposedHookLoadPackage {
             vTop = Layouts.v(p, style == Prefs.STYLE_SLIM ? "sl_top"
                     : style == Prefs.STYLE_WHEEL ? "wheel_top" : "vl_top") > 0f;
         }
-        sidewaysDrag = strip && (axisSwap || SystemClock.uptimeMillis() < dismissUntil);
+        sidewaysDrag = strip && (axSwallow || dragAnimating);
         if (debugOn && sidewaysDrag) {
             long nowL = SystemClock.uptimeMillis();
             dbg("LAYOUT dt=" + (nowL - lastLayoutLog) + "ms scrollX=" + rv.getScrollX()
@@ -828,7 +835,7 @@ public class Hook implements IXposedHookLoadPackage {
                 showThumb(c);
             }
         }
-        if (debugOn && !axisSwap && SystemClock.uptimeMillis() >= dismissUntil) flushLog();
+        if (sidewaysDrag && (axSwallow || dragAnimating)) rv.postInvalidateOnAnimation();
         sidewaysDrag = false;
     }
 
@@ -939,21 +946,22 @@ public class Hook implements IXposedHookLoadPackage {
 
         v.setScaleX(bSX * sx);
         v.setScaleY(bSY * sy);
+        float dragFade = 1f;
         if (sidewaysDrag) {
-            if (debugOn && (Math.abs(bTY) > 0.5f || v.getTranslationY() != s[6])) {
-                dbg("CARD left=" + v.getLeft() + " curTY=" + v.getTranslationY() + " lastWroteTY="
-                        + s[6] + " launcherTY(base)=" + bTY + " curTX=" + curTX + " writeTX="
-                        + (dx + Math.abs(bTY) / DISMISS_GAIN * dragSign) + " writeTY=" + dy
-                        + " alpha=" + v.getAlpha());
+            // strip styles: a sideways swipe on a card is handled by us, not by the launcher
+            float off = 0f;
+            if (v == dragCard) {
+                off = currentDragOff();
+                float w = Math.max(1f, v.getWidth());
+                dragFade = Math.max(0.25f, 1f - Math.abs(off) / (w * 1.1f));
             }
-            // strip styles: the launcher's "swipe a card away" (vertical) shows up sideways
-            v.setTranslationX(dx + Math.abs(bTY) / DISMISS_GAIN * dragSign);
+            v.setTranslationX(dx + off);
             v.setTranslationY(dy);
         } else {
             v.setTranslationX(dx); // absolute (already includes the launcher's own translation)
             v.setTranslationY(bTY + dy);
         }
-        v.setAlpha(bA * alpha);
+        v.setAlpha(bA * alpha * dragFade);
         if (rot != 0f || rotX != 0f) {
             v.setCameraDistance(density * 6000f);
             // Render 3D-tilted cards through an offscreen layer so their content isn't lost.
@@ -1372,6 +1380,20 @@ public class Hook implements IXposedHookLoadPackage {
         }.start();
     }
 
+    /** How far the pulled card is from its place, advancing the settle / fly-away animation. */
+    private static float currentDragOff() {
+        if (!dragAnimating) return dragOff;
+        float t = Math.min(1f, (SystemClock.uptimeMillis() - animStart) / (float) SETTLE_MS);
+        float e = 1f - (1f - t) * (1f - t);
+        dragOff = animFrom + (animTo - animFrom) * e;
+        if (t >= 1f) {
+            dragAnimating = false;
+            dragOff = animTo;
+            if (animTo == 0f) dragCard = null;
+        }
+        return dragOff;
+    }
+
     private static boolean isDragLayer(Class<?> k) {
         for (; k != null && k != ViewGroup.class; k = k.getSuperclass()) {
             if (k.getName().endsWith("DragLayer")) return true;
@@ -1399,43 +1421,49 @@ public class Hook implements IXposedHookLoadPackage {
      * "sideways = scroll, up = dismiss", so the finger's movement is turned on its side before any
      * of its touch handling sees it. The touch-down point stays put, so taps are unaffected.
      */
-    private static void remapAxes(XC_MethodHook.MethodHookParam param) {
+    private static void remapAxes(XC_MethodHook.MethodHookParam param, boolean fromDragLayer) {
+        if (fromDragLayer) {
+            dragOwns = true;
+        } else if (dragOwns) {
+            return; // the drag layer already dealt with this gesture; its CANCELs are not ours
+        }
         MotionEvent ev = (MotionEvent) param.args[0];
         int action = ev.getActionMasked();
         long key = ev.getEventTime() * 31L + action * 7L + ev.getPointerCount();
         if (key == lastSwapKey) return; // already turned by an outer view
         lastSwapKey = key;
+        View self = (View) param.thisObject;
         if (action == MotionEvent.ACTION_DOWN) {
             axisSwap = Layouts.usesClip(style) && style != Prefs.STYLE_ORIGINAL && recentsActive();
             axDownX = ev.getX();
             axDownY = ev.getY();
             axMode = 0;
-            axDead = 0.5f * ViewConfiguration.get(((View) param.thisObject).getContext())
-                    .getScaledTouchSlop();
+            axSwallow = false;
+            axDead = 0.5f * ViewConfiguration.get(self.getContext()).getScaledTouchSlop();
+            if (axVt != null) axVt.recycle();
+            axVt = axisSwap ? android.view.VelocityTracker.obtain() : null;
             if (debugOn) {
-                logCtx = ((View) param.thisObject).getContext().getApplicationContext();
+                logCtx = self.getContext().getApplicationContext();
                 if (!logHeaderDone) {
                     logHeaderDone = true;
-                    View vv = (View) param.thisObject;
                     float hz = 0f;
                     try {
-                        hz = vv.getDisplay().getRefreshRate();
+                        hz = self.getDisplay().getRefreshRate();
                     } catch (Throwable ignored) {
                     }
                     dbg("HEADER model=" + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT + " hz=" + hz
-                            + " density=" + vv.getResources().getDisplayMetrics().density);
+                            + " density=" + self.getResources().getDisplayMetrics().density);
                 }
                 java.lang.ref.WeakReference<ViewGroup> rr = recentsRef;
                 ViewGroup rvx = rr == null ? null : rr.get();
                 dbg("DOWN style=" + style + " swap=" + axisSwap + " recentsActive=" + recentsActive()
                         + " rv=" + (rvx == null ? "none" : rvx.getWidth() + "x" + rvx.getHeight()
                         + " scrollX=" + rvx.getScrollX()) + " gain=" + vGain + " top=" + vTop
-                        + " dismissGain=" + DISMISS_GAIN + " dead=" + axDead + " xy=" + axDownX
-                        + "," + axDownY);
+                        + " dead=" + axDead + " xy=" + axDownX + "," + axDownY);
             }
         }
         if (debugOn && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
-            ((View) param.thisObject).postDelayed(new Runnable() {
+            self.postDelayed(new Runnable() {
                 @Override
                 public void run() {
                     flushLog();
@@ -1443,31 +1471,64 @@ public class Hook implements IXposedHookLoadPackage {
             }, 1000L);
         }
         if (!axisSwap) return;
+        if (axVt != null) axVt.addMovement(ev);
+        final boolean ending = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+
+        java.lang.ref.WeakReference<ViewGroup> ref = recentsRef;
+        final ViewGroup rv = ref == null ? null : ref.get();
+
+        // ---- a sideways swipe we already took over: the launcher gets nothing more ----
+        if (axSwallow) {
+            float dx = ev.getX() - axDownX;
+            float off = Math.signum(dx) * Math.max(0f, Math.abs(dx) - axDead);
+            if (!ending) {
+                if (dragCard != null) dragOff = off;
+                if (debugOn) dbg("SIDE move dx=" + dx + " off=" + off);
+                if (rv != null) rv.invalidate();
+            } else {
+                finishSideways(rv, action == MotionEvent.ACTION_UP, off);
+            }
+            param.setResult(true);
+            return;
+        }
+
         int n = ev.getPointerCount();
-        MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
-        MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[n];
-        float sgn = (vTop ? -1f : 1f) * vGain;
         if (axMode == 0 && n > 0) {
             float mx = ev.getX(0) - axDownX, my = ev.getY(0) - axDownY;
             if (Math.max(Math.abs(mx), Math.abs(my)) > axDead * 2f) {
                 axMode = Math.abs(mx) > Math.abs(my) ? 2 : 1;
+                if (axMode == 2) {
+                    // Take over: the launcher sees its touch cancelled and nothing after it.
+                    dragCard = rv == null ? null : cardAt(rv, axDownX, axDownY);
+                    dragAnimating = false;
+                    dragOff = Math.signum(mx) * Math.max(0f, Math.abs(mx) - axDead);
+                    axSwallow = true;
+                    MotionEvent c = MotionEvent.obtain(ev);
+                    c.setAction(MotionEvent.ACTION_CANCEL);
+                    param.args[0] = c;
+                    param.setObjectExtra("swapEv", c);
+                    if (debugOn) {
+                        dbg("SIDE start card=" + (dragCard == null ? "none" : "left="
+                                + dragCard.getLeft()) + " off=" + dragOff);
+                    }
+                    if (rv != null) rv.invalidate();
+                    return;
+                }
             }
         }
+        MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
+        MotionEvent.PointerCoords[] pc = new MotionEvent.PointerCoords[n];
+        float sgn = (vTop ? -1f : 1f) * vGain;
         for (int i = 0; i < n; i++) {
             pp[i] = new MotionEvent.PointerProperties();
             pc[i] = new MotionEvent.PointerCoords();
             ev.getPointerProperties(i, pp[i]);
             ev.getPointerCoords(i, pc[i]);
-            float dx = pc[i].x - axDownX, dy = pc[i].y - axDownY;
-            // the gesture sticks to one axis once it has picked one, so wobble along the other
-            // axis can't turn a swipe-away into a scroll (or the reverse)
+            float dy = pc[i].y - axDownY;
             if (axMode == 1) {
+                // up / down: scroll the rows
                 pc[i].x = axDownX + sgn * Math.signum(dy) * Math.max(0f, Math.abs(dy) - axDead);
                 pc[i].y = axDownY;
-            } else if (axMode == 2) {
-                if (i == 0 && Math.abs(dx) > axDead) dragSign = Math.signum(dx);
-                pc[i].x = axDownX;
-                pc[i].y = axDownY - DISMISS_GAIN * Math.max(0f, Math.abs(dx) - axDead);
             } else {
                 pc[i].x = axDownX;
                 pc[i].y = axDownY;
@@ -1485,11 +1546,56 @@ public class Hook implements IXposedHookLoadPackage {
                     + ev.getHistorySize() + " raw=" + ev.getX() + "," + ev.getY() + " out="
                     + t.getX() + "," + t.getY() + " ptrs=" + n);
         }
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+        if (ending) {
             axisSwap = false;
-            dismissUntil = SystemClock.uptimeMillis() + 700L;
-            if (debugOn) {
-                dbg("END mode=" + axMode + " dragSign=" + dragSign);
+            if (debugOn) dbg("END mode=" + axMode);
+        }
+    }
+
+    /** The finger came up after a sideways swipe: fly the card away or put it back. */
+    private static void finishSideways(final ViewGroup rv, boolean up, float off) {
+        float vx = 0f;
+        if (axVt != null) {
+            axVt.computeCurrentVelocity(1000);
+            vx = axVt.getXVelocity();
+        }
+        float w = rv == null ? 720f : rv.getWidth();
+        final View card = dragCard;
+        boolean dismiss = up && card != null && (Math.abs(off) > 0.3f * w
+                || (Math.abs(vx) > 800f && vx * off > 0f));
+        axSwallow = false;
+        axisSwap = false;
+        if (axVt != null) {
+            axVt.recycle();
+            axVt = null;
+        }
+        if (card == null) {
+            dragAnimating = false;
+            return;
+        }
+        animFrom = dragOff;
+        animTo = dismiss ? Math.signum(off == 0f ? vx : off) * w * 1.15f : 0f;
+        animStart = SystemClock.uptimeMillis();
+        dragAnimating = true;
+        if (debugOn) {
+            dbg("SIDE end off=" + off + " vx=" + vx + " dismiss=" + dismiss + " w=" + w);
+        }
+        if (rv != null) {
+            rv.invalidate();
+            if (dismiss) {
+                rv.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            XposedHelpers.callMethod(rv, "dismissTask", card, true, true);
+                        } catch (Throwable t) {
+                            XposedBridge.log(TAG + "dismissTask: " + t);
+                        }
+                        dragAnimating = false;
+                        dragCard = null;
+                        dragOff = 0f;
+                    }
+                }, SETTLE_MS + 20L);
             }
         }
     }
@@ -1507,12 +1613,12 @@ public class Hook implements IXposedHookLoadPackage {
                     try {
                         Class<?> self = param.thisObject.getClass();
                         if (isDragLayer(self)) {
-                            remapAxes(param);
+                            remapAxes(param, true);
                             return;
                         }
                         if (!isRecentsView(self)) return;
                         ViewGroup rv = (ViewGroup) param.thisObject;
-                        remapAxes(param); // in case the drag layer did not (no-op if it did)
+                        remapAxes(param, false); // only if the drag layer is not in the chain
                         MotionEvent ev = (MotionEvent) param.args[0];
                         if (handleButtonTouch(rv, ev, param)) return;
                         if (forwardMenu != null) {
