@@ -798,6 +798,14 @@ public class Hook implements IXposedHookLoadPackage {
             View th = findThumb(c);
             float thumbTop = th != null ? th.getTop() : 0f;
             float thumbH = th != null && th.getHeight() > 0 ? th.getHeight() : c.getHeight();
+            View iconV = style == Prefs.STYLE_SLIM ? iconOf(c) : null;
+            if (iconV != null && iconV.getHeight() > 0) {
+                p.iconCy = iconV.getTop() + iconV.getHeight() / 2f + iconV.getTranslationY();
+                p.iconHalf = iconV.getHeight() / 2f * Math.abs(iconV.getScaleY());
+            } else {
+                p.iconCy = Float.NaN;
+                p.iconHalf = Float.NaN;
+            }
             float pr = apply ? sizeProgress(c, now) : 1f;
             float curX = 1f + (sizeX - 1f) * pr;
             float curY = 1f + (sizeY - 1f) * pr;

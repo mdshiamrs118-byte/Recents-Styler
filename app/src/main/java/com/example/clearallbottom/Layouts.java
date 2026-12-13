@@ -76,6 +76,8 @@ final class Layouts {
             new Opt("g_cols", "Columns", 1, 4, 2, ""),
             new Opt("g_rows", "Rows", 1, 4, 2, ""),
             new Opt("g_size", "Card size", 30, 130, 100, "%"),
+            new Opt("g_cw", "Card width", 30, 150, 100, "%"),
+            new Opt("g_ch", "Card height", 30, 150, 100, "%"),
             new Opt("g_hgap", "Space between columns", -5, 20, 3, "%"),
             new Opt("g_vgap", "Space between rows", -5, 20, 3, "%"),
             new Opt("g_w", "Grid width", 40, 100, 92, "%"),
@@ -132,6 +134,8 @@ final class Layouts {
         float lift;
         int depth;
         boolean flat;
+        /** Slim list: the real app icon's centre (px from the card top) and half height; NaN = unknown. */
+        float iconCy = Float.NaN, iconHalf = Float.NaN;
         /** Values of the current style's own options, by key (missing = default). */
         java.util.Map<String, Integer> opt = new java.util.HashMap<>();
     }
@@ -262,12 +266,15 @@ final class Layouts {
                 int cap = cols * rows;
                 float gapX = v(p, "g_hgap") / 100f * W * hF;
                 float gapY = v(p, "g_vgap") / 100f * W * vF;
+                // card width / height: reshape the cards; the grid still fits its area
+                float gsx = sizeX * v(p, "g_cw") / 100f;
+                float gsy = sizeY * v(p, "g_ch") / 100f;
                 float fit = Math.min(
-                        (v(p, "g_w") / 100f * W - (cols - 1) * gapX) / (cols * w0 * sizeX),
-                        (v(p, "g_h") / 100f * H - (rows - 1) * gapY) / (rows * h0 * sizeY));
+                        (v(p, "g_w") / 100f * W - (cols - 1) * gapX) / (cols * w0 * gsx),
+                        (v(p, "g_h") / 100f * H - (rows - 1) * gapY) / (rows * h0 * gsy));
                 fit = Math.max(0.05f, Math.min(fit, 1f)) * v(p, "g_size") / 100f;
-                o.sx = fit * sizeX;
-                o.sy = fit * sizeY;
+                o.sx = fit * gsx;
+                o.sy = fit * gsy;
                 float cw = w0 * o.sx, ch = h0 * o.sy;
                 boolean newest = v(p, "g_new") > 0f;
                 int last = n - 1;
@@ -304,8 +311,10 @@ final class Layouts {
                 float winTop, winBottom;
                 if (slim) {
                     // just the header row (icon, name) around its centre
-                    float centre = thumbTop - 15f * d;
+                    // centred on the app icon itself, tall enough to show all of it
+                    float centre = Float.isNaN(p.iconCy) ? thumbTop - 15f * d : p.iconCy;
                     float half = (13f + v(p, "sl_pad")) * d;
+                    if (!Float.isNaN(p.iconHalf)) half = Math.max(half, p.iconHalf + 2f * d);
                     winTop = centre - half;
                     winBottom = centre + half;
                 } else {

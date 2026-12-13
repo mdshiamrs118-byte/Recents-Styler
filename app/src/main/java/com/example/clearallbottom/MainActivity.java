@@ -380,7 +380,8 @@ public class MainActivity extends Activity {
                         + "a tint from the app's own color.";
             case Prefs.STYLE_GRID:
                 return "Pages of cards in columns and rows. Choose how many fit on a page, how big "
-                        + "they are and how far apart; swipe sideways to flip pages.";
+                        + "and what shape they are (card width / height) and how far apart; swipe "
+                        + "sideways to flip pages.";
             case Prefs.STYLE_STAIRS:
                 return "Each card steps sideways and up or down from the one before it. Negative "
                         + "steps flip the direction.";
