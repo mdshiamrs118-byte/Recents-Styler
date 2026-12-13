@@ -380,8 +380,8 @@ public class MainActivity extends Activity {
                         + "a tint from the app's own color.";
             case Prefs.STYLE_GRID:
                 return "Pages of cards in columns and rows. Choose how many fit on a page, how big "
-                        + "and what shape they are (card width / height) and how far apart; swipe "
-                        + "sideways to flip pages.";
+                        + "and how far apart. Card width / height crop the cards (nothing is squashed): "
+                        + "the sides and the bottom are cut off. Swipe sideways to flip pages.";
             case Prefs.STYLE_STAIRS:
                 return "Each card steps sideways and up or down from the one before it. Negative "
                         + "steps flip the direction.";
@@ -646,6 +646,22 @@ public class MainActivity extends Activity {
         slider(c, Prefs.K_RADIUS, "Corner roundness", 0, 64, Prefs.D_RADIUS, " dp", "Stock");
         slider(c, Prefs.K_YOFF, "Move cards up / down", -150, 150, Prefs.D_YOFF, " dp", null);
 
+        c = section(card, "App icon", "Size, shape, rotation and position of the icon on each card");
+        toggle(c, Prefs.K_ICON_SHOW, "Show app icon", "Off hides the icon on every card",
+                Prefs.D_ICON_SHOW);
+        slider(c, Prefs.K_ICON_SIZE, "Icon size", 30, 250, Prefs.D_ICON_SIZE, "%", null);
+        chipsRow(c, Prefs.K_ICON_SHAPE, "Icon shape",
+                new String[]{"Stock", "Circle", "Squircle", "Rounded", "Square"},
+                Prefs.D_ICON_SHAPE);
+        slider(c, Prefs.K_ICON_ROUND, "Roundness (Rounded shape)", 0, 50, Prefs.D_ICON_ROUND,
+                "%", "Square");
+        slider(c, Prefs.K_ICON_ROT, "Rotate icon", -180, 180, Prefs.D_ICON_ROT, "\u00B0", null);
+        slider(c, Prefs.K_ICON_X, "Move icon left / right", -150, 150, Prefs.D_ICON_X, " dp",
+                null);
+        slider(c, Prefs.K_ICON_Y, "Move icon up / down", -150, 150, Prefs.D_ICON_Y, " dp", null);
+        slider(c, Prefs.K_ICON_ALPHA, "Icon opacity", 10, 100, Prefs.D_ICON_ALPHA, "%", null);
+        note(c, "Negative moves the icon left / up, positive moves it right / down.");
+
         c = section(card, "Transition", "Animation from the stock size");
         toggle(c, Prefs.K_TRANS_ON, "Smooth transition",
                 "Animate from stock size to custom size (off = custom size right away)",
@@ -685,6 +701,47 @@ public class MainActivity extends Activity {
                 + "bottom edge (100).");
         toggle(c, Prefs.K_FLAT, "Flat horizontal tilt, no 3D",
                 "Use this if the side cards look black", Prefs.D_FLAT);
+    }
+
+    /** A row of tappable choices (one is selected), stored as its index. */
+    private void chipsRow(LinearLayout c, final String key, String label, final String[] names,
+                          final int def) {
+        TextView t = text(label, 14, TEXT, false);
+        t.setPadding(0, dp(10), 0, dp(6));
+        c.addView(t);
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final java.util.ArrayList<TextView> chips = new java.util.ArrayList<>();
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            TextView ch = text(names[i], 12, TEXT, true);
+            ch.setGravity(Gravity.CENTER);
+            ch.setPadding(dp(2), dp(10), dp(2), dp(10));
+            ch.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sp.edit().putInt(key, idx).apply();
+                    paintChips(chips, idx);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = dp(6);
+            row.addView(ch, lp);
+            chips.add(ch);
+        }
+        paintChips(chips, sp.getInt(key, def));
+        c.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void paintChips(java.util.List<TextView> chips, int selected) {
+        for (int i = 0; i < chips.size(); i++) {
+            GradientDrawable g = new GradientDrawable();
+            g.setCornerRadius(dp(12));
+            g.setColor(i == selected ? 0xFF1F4A3F : CARD_HI);
+            chips.get(i).setBackground(g);
+        }
     }
 
     /**

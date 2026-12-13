@@ -17,6 +17,11 @@ final class Layouts {
     }
 
     /** Vertical list / slim list only show the top strip of each card. */
+    /** Styles whose cards are drawn through a rounded window (strip styles, and Grid when cropped). */
+    static boolean windowed(int s) {
+        return usesClip(s) || s == Prefs.STYLE_GRID;
+    }
+
     static boolean usesClip(int s) {
         return s == Prefs.STYLE_VLIST || s == Prefs.STYLE_SLIM || s == Prefs.STYLE_WHEEL;
     }
@@ -76,8 +81,8 @@ final class Layouts {
             new Opt("g_cols", "Columns", 1, 4, 2, ""),
             new Opt("g_rows", "Rows", 1, 4, 2, ""),
             new Opt("g_size", "Card size", 30, 130, 100, "%"),
-            new Opt("g_cw", "Card width", 30, 150, 100, "%"),
-            new Opt("g_ch", "Card height", 30, 150, 100, "%"),
+            new Opt("g_cw", "Card width (crops the sides)", 30, 100, 100, "%"),
+            new Opt("g_ch", "Card height (crops the bottom)", 30, 100, 100, "%"),
             new Opt("g_hgap", "Space between columns", -5, 20, 3, "%"),
             new Opt("g_vgap", "Space between rows", -5, 20, 3, "%"),
             new Opt("g_w", "Grid width", 40, 100, 92, "%"),
@@ -134,6 +139,8 @@ final class Layouts {
         float lift;
         int depth;
         boolean flat;
+        /** The global corner radius, dp (0 = launcher default). */
+        float radiusDp;
         /** Slim list: the real app icon's centre (px from the card top) and half height; NaN = unknown. */
         float iconCy = Float.NaN, iconHalf = Float.NaN;
         /** Values of the current style's own options, by key (missing = default). */
@@ -154,6 +161,7 @@ final class Layouts {
             case Prefs.STYLE_WHEEL: return v(p, "wheel_round");
             case Prefs.STYLE_VLIST: return v(p, "vl_round");
             case Prefs.STYLE_SLIM: return v(p, "sl_round");
+            case Prefs.STYLE_GRID: return p.radiusDp > 0f ? p.radiusDp : 16f;
             default: return 0f;
         }
     }
@@ -266,16 +274,18 @@ final class Layouts {
                 int cap = cols * rows;
                 float gapX = v(p, "g_hgap") / 100f * W * hF;
                 float gapY = v(p, "g_vgap") / 100f * W * vF;
-                // card width / height: reshape the cards; the grid still fits its area
-                float gsx = sizeX * v(p, "g_cw") / 100f;
-                float gsy = sizeY * v(p, "g_ch") / 100f;
+                // card width / height only crop the card (it is not squashed): the window shows
+                // the top part of the card, the sides trimmed equally
+                float gw = clamp(v(p, "g_cw") / 100f, 0.1f, 1f);
+                float gh = clamp(v(p, "g_ch") / 100f, 0.1f, 1f);
+                float vw = w0 * gw, vh = h0 * gh;
                 float fit = Math.min(
-                        (v(p, "g_w") / 100f * W - (cols - 1) * gapX) / (cols * w0 * gsx),
-                        (v(p, "g_h") / 100f * H - (rows - 1) * gapY) / (rows * h0 * gsy));
+                        (v(p, "g_w") / 100f * W - (cols - 1) * gapX) / (cols * vw * sizeX),
+                        (v(p, "g_h") / 100f * H - (rows - 1) * gapY) / (rows * vh * sizeY));
                 fit = Math.max(0.05f, Math.min(fit, 1f)) * v(p, "g_size") / 100f;
-                o.sx = fit * gsx;
-                o.sy = fit * gsy;
-                float cw = w0 * o.sx, ch = h0 * o.sy;
+                o.sx = fit * sizeX;
+                o.sy = fit * sizeY;
+                float cw = vw * o.sx, ch = vh * o.sy;
                 boolean newest = v(p, "g_new") > 0f;
                 int last = n - 1;
                 // reading order, pages of cols * rows
@@ -291,7 +301,15 @@ final class Layouts {
                 // oldest first: later pages are newer and live on the right
                 float po = newest ? page - pf : pf - page;
                 o.dx = (col - (cols - 1) / 2f) * (cw + gapX) - po * W;
-                o.dy = (row - (rows - 1) / 2f) * (ch + gapY) + v(p, "g_lift") / 100f * H;
+                // the card scales around its own centre; move the visible part onto the cell
+                o.dy = (row - (rows - 1) / 2f) * (ch + gapY) + v(p, "g_lift") / 100f * H
+                        - (vh / 2f - h0 / 2f) * o.sy;
+                if (gw < 0.999f || gh < 0.999f) {
+                    o.clipLeft = w0 * (1f - gw) / 2f;
+                    o.clipRight = w0 - o.clipLeft;
+                    o.clipTop = 0f;
+                    o.clipBottom = vh;
+                }
                 o.alpha = clamp(1f - Math.abs(po) * 0.5f, 0f, 1f);
                 o.visible = Math.abs(po) < 1f;
                 break;

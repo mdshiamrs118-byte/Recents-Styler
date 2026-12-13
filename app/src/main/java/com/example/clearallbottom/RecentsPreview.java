@@ -239,6 +239,7 @@ public class RecentsPreview extends View {
         lp.shrink = shrink;
         lp.fade = fade;
         lp.gap = i(Prefs.K_GAP, Prefs.D_GAP);
+        lp.radiusDp = radiusDp;
         lp.depth = depth;
         lp.tilt = i(Prefs.K_TILT, Prefs.defTilt(style)) * (b(Prefs.K_INVERT, false) ? -1 : 1);
         lp.tiltV = i(Prefs.K_TILT_V, Prefs.D_TILT_V);
@@ -392,7 +393,7 @@ public class RecentsPreview extends View {
                         o.clipRight - cardW / 2f, o.clipBottom - cardH / 2f);
                 float wr = Math.min(Layouts.windowRadiusDp(style, lp) * d / sAvg,
                         Math.min(win.width(), win.height()) / 2f);
-                float tr = slim ? wr : Math.min(wr, 6 * d / sAvg);
+                float tr = (slim || style == Prefs.STYLE_GRID) ? wr : Math.min(wr, 6 * d / sAvg);
                 android.graphics.Path clip = new android.graphics.Path();
                 clip.addRoundRect(win, new float[]{tr, tr, tr, tr, wr, wr, wr, wr},
                         android.graphics.Path.Direction.CW);

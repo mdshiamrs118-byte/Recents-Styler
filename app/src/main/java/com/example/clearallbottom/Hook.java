@@ -86,6 +86,10 @@ public class Hook implements IXposedHookLoadPackage {
     private static volatile boolean flatTilt = Prefs.D_FLAT;
     private static volatile boolean tapHome = Prefs.D_TAP_HOME;
     private static volatile boolean debugOn = Prefs.D_DEBUG;
+    private static volatile boolean iconShow = Prefs.D_ICON_SHOW;
+    private static volatile int iconSize = Prefs.D_ICON_SIZE, iconShape = Prefs.D_ICON_SHAPE,
+            iconRound = Prefs.D_ICON_ROUND, iconRot = Prefs.D_ICON_ROT, iconX = Prefs.D_ICON_X,
+            iconY = Prefs.D_ICON_Y, iconAlpha = Prefs.D_ICON_ALPHA;
     private static volatile boolean btnOn = Prefs.D_BTN_ON;
     private static volatile String btnText = Prefs.D_BTN_TEXT;
     private static volatile int btnTextColor = Prefs.D_BTN_TEXT_COLOR;
@@ -236,6 +240,14 @@ public class Hook implements IXposedHookLoadPackage {
         flatTilt = xp.getBoolean(Prefs.K_FLAT, Prefs.D_FLAT);
         tapHome = xp.getBoolean(Prefs.K_TAP_HOME, Prefs.D_TAP_HOME);
         debugOn = xp.getBoolean(Prefs.K_DEBUG, Prefs.D_DEBUG);
+        iconShow = xp.getBoolean(Prefs.K_ICON_SHOW, Prefs.D_ICON_SHOW);
+        iconSize = xp.getInt(Prefs.K_ICON_SIZE, Prefs.D_ICON_SIZE);
+        iconShape = xp.getInt(Prefs.K_ICON_SHAPE, Prefs.D_ICON_SHAPE);
+        iconRound = xp.getInt(Prefs.K_ICON_ROUND, Prefs.D_ICON_ROUND);
+        iconRot = xp.getInt(Prefs.K_ICON_ROT, Prefs.D_ICON_ROT);
+        iconX = xp.getInt(Prefs.K_ICON_X, Prefs.D_ICON_X);
+        iconY = xp.getInt(Prefs.K_ICON_Y, Prefs.D_ICON_Y);
+        iconAlpha = xp.getInt(Prefs.K_ICON_ALPHA, Prefs.D_ICON_ALPHA);
         btnOn = xp.getBoolean(Prefs.K_BTN_ON, Prefs.D_BTN_ON);
         String bt = xp.getString(Prefs.K_BTN_TEXT, Prefs.D_BTN_TEXT);
         btnText = bt == null ? "" : bt;
@@ -347,6 +359,7 @@ public class Hook implements IXposedHookLoadPackage {
         hookButtonTouch();
         hookTranslationGetter();
         hookDismissStart(recentsView);
+        hookTaskLoading(recentsView);
 
         Class<?> clearAll = XposedHelpers.findClassIfExists(
                 "com.android.quickstep.views.ClearAllButton", lpparam.classLoader);
@@ -384,6 +397,7 @@ public class Hook implements IXposedHookLoadPackage {
                             refreshCfg();
                             ViewGroup rv = (ViewGroup) param.thisObject;
                             apply(rv);
+                            applyIcons(rv);
                             if (style == Prefs.STYLE_ORIGINAL) {
                                 restoreAll(rv);
                                 return; // stock drawing; button is drawn in afterHook
@@ -741,6 +755,7 @@ public class Hook implements IXposedHookLoadPackage {
         p.lift = liftDp * density;
         p.flat = flatTilt;
         p.opt = styleOpts;
+        p.radiusDp = radiusDp;
         return p;
     }
 
@@ -800,7 +815,7 @@ public class Hook implements IXposedHookLoadPackage {
             float thumbH = th != null && th.getHeight() > 0 ? th.getHeight() : c.getHeight();
             View iconV = style == Prefs.STYLE_SLIM ? iconOf(c) : null;
             if (iconV != null && iconV.getHeight() > 0) {
-                p.iconCy = iconV.getTop() + iconV.getHeight() / 2f + iconV.getTranslationY();
+                p.iconCy = iconV.getTop() + iconV.getHeight() / 2f;
                 p.iconHalf = iconV.getHeight() / 2f * Math.abs(iconV.getScaleY());
             } else {
                 p.iconCy = Float.NaN;
@@ -1105,7 +1120,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static void drawCardWindowed(ViewGroup rv, Canvas canvas, View v, Method dc,
                                          long time) throws Exception {
         Rect cb = v.getClipBounds();
-        if (cb == null || !CLIPPED.contains(v) || !Layouts.usesClip(style)) {
+        if (cb == null || !CLIPPED.contains(v) || !Layouts.windowed(style)) {
             dc.invoke(rv, canvas, v, time);
             return;
         }
@@ -1126,7 +1141,7 @@ public class Hook implements IXposedHookLoadPackage {
         RectF win = new RectF(cb);
         float rad = Math.min(Layouts.windowRadiusDp(style, curParams) * d / sAvg,
                 Math.min(win.width(), win.height()) / 2f);
-        float topRad = slim ? rad : Math.min(rad, 6f * d / sAvg);
+        float topRad = (slim || style == Prefs.STYLE_GRID) ? rad : Math.min(rad, 6f * d / sAvg);
         Path path = new Path();
         path.addRoundRect(win, new float[]{topRad, topRad, topRad, topRad, rad, rad, rad, rad},
                 Path.Direction.CW);
@@ -1339,6 +1354,235 @@ public class Hook implements IXposedHookLoadPackage {
             return true;
         }
         return false;
+    }
+
+    // ---------------- app icon on each card ----------------
+    /** Per icon view: {lastScale, baseScale, lastAlpha, baseAlpha, lastTx, baseTx, lastTy, baseTy}. */
+    private static final WeakHashMap<View, float[]> ICON_STATE = new WeakHashMap<>();
+    private static final WeakHashMap<View, Object[]> ICON_SHAPE = new WeakHashMap<>();
+
+    private static boolean iconCustom() {
+        return iconSize != 100 || iconShape != 0 || iconRot != 0 || iconX != 0 || iconY != 0
+                || iconAlpha != 100 || !iconShow;
+    }
+
+    /** Size, shape, rotation, position and opacity of the app icon on every card. */
+    private static void applyIcons(ViewGroup rv) {
+        boolean custom = iconCustom();
+        if (!custom && ICON_STATE.isEmpty() && ICON_SHAPE.isEmpty()) return;
+        float d = rv.getResources().getDisplayMetrics().density;
+        for (int i = 0; i < rv.getChildCount(); i++) {
+            View card = rv.getChildAt(i);
+            if (!card.getClass().getName().endsWith("TaskView")) continue;
+            View ic = iconOf(card);
+            if (ic == null) continue;
+            float[] st = ICON_STATE.get(ic);
+            if (!custom) {
+                restoreIcon(ic);
+                continue;
+            }
+            if (st == null) {
+                st = new float[]{Float.NaN, 1f, Float.NaN, 1f, Float.NaN, 0f, Float.NaN, 0f};
+                ICON_STATE.put(ic, st);
+            }
+            // what the launcher itself wants (it animates these during transitions)
+            float bs = ic.getScaleX() == st[0] ? st[1] : ic.getScaleX();
+            float ba = ic.getAlpha() == st[2] ? st[3] : ic.getAlpha();
+            float bx = ic.getTranslationX() == st[4] ? st[5] : ic.getTranslationX();
+            float by = ic.getTranslationY() == st[6] ? st[7] : ic.getTranslationY();
+            float s = Math.max(0.05f, iconSize / 100f);
+            ic.setScaleX(bs * s);
+            ic.setScaleY(bs * s);
+            ic.setAlpha(iconShow ? ba * iconAlpha / 100f : 0f);
+            ic.setTranslationX(bx + iconX * d);
+            ic.setTranslationY(by + iconY * d);
+            ic.setRotation(iconRot);
+            st[0] = ic.getScaleX();
+            st[1] = bs;
+            st[2] = ic.getAlpha();
+            st[3] = ba;
+            st[4] = ic.getTranslationX();
+            st[5] = bx;
+            st[6] = ic.getTranslationY();
+            st[7] = by;
+            applyIconShape(ic);
+        }
+    }
+
+    private static void applyIconShape(View ic) {
+        Object[] sh = ICON_SHAPE.get(ic);
+        if (iconShape == 0) {
+            if (sh != null) restoreIconShape(ic);
+            return;
+        }
+        int key = iconShape * 1000 + iconRound;
+        if (sh != null && ((Integer) sh[2]).intValue() == key) return;
+        if (sh == null) {
+            sh = new Object[]{ic.getOutlineProvider(), ic.getClipToOutline(), key};
+            ICON_SHAPE.put(ic, sh);
+        }
+        sh[2] = key;
+        final int shape = iconShape, round = iconRound;
+        ic.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                int w = view.getWidth(), hh = view.getHeight();
+                float m = Math.min(w, hh);
+                float r;
+                switch (shape) {
+                    case 1: r = m / 2f; break;                 // circle
+                    case 2: r = m * 0.36f; break;              // squircle-like
+                    case 3: r = m * round / 100f; break;       // rounded square
+                    default: r = 0f;                           // square
+                }
+                outline.setRoundRect(0, 0, w, hh, r);
+            }
+        });
+        ic.setClipToOutline(true);
+        ic.invalidateOutline();
+    }
+
+    private static void restoreIconShape(View ic) {
+        Object[] sh = ICON_SHAPE.remove(ic);
+        if (sh == null) return;
+        ic.setOutlineProvider((ViewOutlineProvider) sh[0]);
+        ic.setClipToOutline((Boolean) sh[1]);
+        ic.invalidateOutline();
+    }
+
+    private static void restoreIcon(View ic) {
+        float[] st = ICON_STATE.remove(ic);
+        if (st != null) {
+            ic.setScaleX(st[1]);
+            ic.setScaleY(st[1]);
+            ic.setAlpha(st[3]);
+            ic.setTranslationX(st[5]);
+            ic.setTranslationY(st[7]);
+            ic.setRotation(0f);
+        }
+        restoreIconShape(ic);
+    }
+
+    // ---------------- thumbnails of the cards further out ----------------
+    /** Cards we asked the launcher to load although it would not (outside its own 2 + 1 + 2). */
+    private static final WeakHashMap<View, Long> EXTRA_LOADED = new WeakHashMap<>();
+
+    /** How many cards each side of the middle one keep their contents. */
+    private static int loadRange() {
+        int n = Math.max(2, depth + 1);
+        if (style == Prefs.STYLE_GRID) {
+            Integer c = styleOpts.get("g_cols"), r = styleOpts.get("g_rows");
+            n = Math.max(n, (c == null ? 2 : c) * (r == null ? 2 : r) * 2);
+        }
+        return Math.min(n, 14);
+    }
+
+    private static int taskIdOf(View taskView) {
+        try {
+            Object task = XposedHelpers.callMethod(taskView, "getTask");
+            if (task == null) return -1;
+            return XposedHelpers.getIntField(XposedHelpers.getObjectField(task, "key"), "id");
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /**
+     * The launcher keeps the thumbnails of only the 2 cards each side of the middle one and blanks
+     * the rest, whatever "cards visible each side" says. This keeps them loaded as far out as
+     * that setting (and the Grid's page size) needs.
+     */
+    private static void hookTaskLoading(Class<?> recentsView) {
+        XC_MethodHook load = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                try {
+                    if (style == Prefs.STYLE_ORIGINAL) return;
+                    int n = loadRange();
+                    if (n <= 2) return;
+                    ViewGroup rv = (ViewGroup) param.thisObject;
+                    android.util.SparseBooleanArray has = (android.util.SparseBooleanArray)
+                            XposedHelpers.getObjectField(rv, "mHasVisibleTaskData");
+                    int center = (Integer) XposedHelpers.callMethod(rv,
+                            "getPageNearestToCenterOfScreen");
+                    for (int i = 0; i < rv.getChildCount(); i++) {
+                        View tv = rv.getChildAt(i);
+                        if (!tv.getClass().getName().endsWith("TaskView")) continue;
+                        int diff = Math.abs(i - center);
+                        if (diff > 2 && diff <= n) {
+                            int id = taskIdOf(tv);
+                            // forget it, so the launcher does not unload what we keep loaded
+                            if (id >= 0) has.delete(id);
+                        }
+                    }
+                } catch (Throwable t) {
+                    logOnce("load before: " + t);
+                }
+            }
+
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                try {
+                    if (style == Prefs.STYLE_ORIGINAL) return;
+                    int n = loadRange();
+                    ViewGroup rv = (ViewGroup) param.thisObject;
+                    int center = (Integer) XposedHelpers.callMethod(rv,
+                            "getPageNearestToCenterOfScreen");
+                    long now = SystemClock.uptimeMillis();
+                    for (int i = 0; i < rv.getChildCount(); i++) {
+                        View tv = rv.getChildAt(i);
+                        if (!tv.getClass().getName().endsWith("TaskView")) continue;
+                        int diff = Math.abs(i - center);
+                        if (diff > 2 && diff <= n) {
+                            Long at = EXTRA_LOADED.get(tv);
+                            boolean missing = false;
+                            if (at != null) {
+                                try {
+                                    Object task = XposedHelpers.callMethod(tv, "getTask");
+                                    missing = task != null
+                                            && XposedHelpers.getObjectField(task, "thumbnail") == null;
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            if (at == null || (missing && now - at > 1500L)) {
+                                XposedHelpers.callMethod(tv, "onTaskListVisibilityChanged", true);
+                                EXTRA_LOADED.put(tv, now);
+                            }
+                        } else if (EXTRA_LOADED.containsKey(tv)) {
+                            if (diff > n) {
+                                XposedHelpers.callMethod(tv, "onTaskListVisibilityChanged", false);
+                            }
+                            EXTRA_LOADED.remove(tv);
+                        }
+                    }
+                } catch (Throwable t) {
+                    logOnce("load after: " + t);
+                }
+            }
+        };
+        hookChain(recentsView, "loadVisibleTaskData", load);
+        // leaving Recents: let go of what we kept loaded as well
+        hookChain(recentsView, "unloadVisibleTaskData", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                try {
+                    for (View tv : new ArrayList<>(EXTRA_LOADED.keySet())) {
+                        XposedHelpers.callMethod(tv, "onTaskListVisibilityChanged", false);
+                    }
+                } catch (Throwable t) {
+                    logOnce("unload: " + t);
+                }
+                EXTRA_LOADED.clear();
+            }
+        });
+    }
+
+    private static boolean loggedOnce;
+
+    private static void logOnce(String s) {
+        if (loggedOnce) return;
+        loggedOnce = true;
+        XposedBridge.log(TAG + s);
     }
 
     // ---- debug log (Debug switch in the app) ----

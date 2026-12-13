@@ -39,6 +39,14 @@ public final class Prefs {
     public static final String K_FLAT = "flat_tilt";
     public static final String K_TAP_HOME = "tap_home";
     public static final String K_DEBUG = "debug_log";
+    public static final String K_ICON_SHOW = "icon_show";
+    public static final String K_ICON_SIZE = "icon_size";
+    public static final String K_ICON_SHAPE = "icon_shape";
+    public static final String K_ICON_ROUND = "icon_round";
+    public static final String K_ICON_ROT = "icon_rot";
+    public static final String K_ICON_X = "icon_x";
+    public static final String K_ICON_Y = "icon_y";
+    public static final String K_ICON_ALPHA = "icon_alpha";
     public static final String K_BTN_ON = "btn_custom";
     public static final String K_BTN_TEXT = "btn_text";
     public static final String K_BTN_TEXT_COLOR = "btn_text_color";
@@ -96,6 +104,15 @@ public final class Prefs {
     public static final boolean D_FLAT = false;
     public static final boolean D_TAP_HOME = true;
     public static final boolean D_DEBUG = false;
+    public static final boolean D_ICON_SHOW = true;
+    public static final int D_ICON_SIZE = 100;
+    /** 0 stock, 1 circle, 2 squircle, 3 rounded square, 4 square */
+    public static final int D_ICON_SHAPE = 0;
+    public static final int D_ICON_ROUND = 22;
+    public static final int D_ICON_ROT = 0;
+    public static final int D_ICON_X = 0;
+    public static final int D_ICON_Y = 0;
+    public static final int D_ICON_ALPHA = 100;
     public static final boolean D_BTN_ON = true;
     public static final String D_BTN_TEXT = "";            // empty = launcher's own label
     public static final int D_BTN_TEXT_COLOR = 0xFFFFFFFF;
