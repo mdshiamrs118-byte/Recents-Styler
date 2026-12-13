@@ -360,6 +360,7 @@ public class Hook implements IXposedHookLoadPackage {
         hookTranslationGetter();
         hookDismissStart(recentsView);
         hookTaskLoading(recentsView);
+        hookIconSetters();
 
         Class<?> clearAll = XposedHelpers.findClassIfExists(
                 "com.android.quickstep.views.ClearAllButton", lpparam.classLoader);
@@ -814,13 +815,24 @@ public class Hook implements IXposedHookLoadPackage {
             View th = findThumb(c);
             float thumbTop = th != null ? th.getTop() : 0f;
             float thumbH = th != null && th.getHeight() > 0 ? th.getHeight() : c.getHeight();
-            View iconV = style == Prefs.STYLE_SLIM ? iconOf(c) : null;
+            View iconV = (style == Prefs.STYLE_SLIM || style == Prefs.STYLE_GRID) ? iconOf(c) : null;
             if (iconV != null && iconV.getHeight() > 0) {
                 p.iconCy = iconV.getTop() + iconV.getHeight() / 2f;
                 p.iconHalf = iconV.getHeight() / 2f * Math.abs(iconV.getScaleY());
+                float cx = iconV.getLeft() + iconV.getWidth() / 2f + iconV.getTranslationX();
+                float cy = iconV.getTop() + iconV.getHeight() / 2f + iconV.getTranslationY();
+                float ext = Math.max(iconV.getWidth(), iconV.getHeight()) / 2f
+                        * Math.max(Math.abs(iconV.getScaleX()), Math.abs(iconV.getScaleY()))
+                        * (iconV.getRotation() != 0f ? 1.42f : 1f) + 2f * density;
+                p.iconL = cx - ext;
+                p.iconT = cy - ext;
+                p.iconR = cx + ext;
             } else {
                 p.iconCy = Float.NaN;
                 p.iconHalf = Float.NaN;
+                p.iconL = Float.NaN;
+                p.iconT = Float.NaN;
+                p.iconR = Float.NaN;
             }
             float pr = apply ? sizeProgress(c, now) : 1f;
             float curX = 1f + (sizeX - 1f) * pr;
@@ -1148,7 +1160,9 @@ public class Hook implements IXposedHookLoadPackage {
             float r = th == null ? Float.NaN : getF(th, "mCornerRadius");
             if (Float.isNaN(r) || r <= 0f) r = (radiusDp > 0 ? radiusDp : 16) * d;
             float tt = th == null ? 0f : Math.max(0f, th.getTop());
-            RectF body = new RectF(win.left, Math.max(win.top, tt), win.right, win.bottom);
+            float gw = Math.max(0.1f, Math.min(1f, Layouts.v(curParams, "g_cw") / 100f));
+            float cropL = v.getWidth() * (1f - gw) / 2f;
+            RectF body = new RectF(cropL, Math.max(win.top, tt), v.getWidth() - cropL, win.bottom);
             r = Math.min(r, Math.min(body.width(), body.height()) / 2f);
             path.addRoundRect(body, r, r, Path.Direction.CW);
             if (tt > win.top) { // the strip above the thumbnail (the app icon) stays whole
@@ -1414,12 +1428,17 @@ public class Hook implements IXposedHookLoadPackage {
             float bx = ic.getTranslationX() == st[4] ? st[5] : ic.getTranslationX();
             float by = ic.getTranslationY() == st[6] ? st[7] : ic.getTranslationY();
             float s = Math.max(0.05f, iconSize / 100f);
-            ic.setScaleX(bs * s);
-            ic.setScaleY(bs * s);
-            ic.setAlpha(iconShow ? ba * iconAlpha / 100f : 0f);
-            ic.setTranslationX(bx + iconX * d);
-            ic.setTranslationY(by + iconY * d);
-            ic.setRotation(iconRot);
+            iconSelf = true;
+            try {
+                ic.setScaleX(bs * s);
+                ic.setScaleY(bs * s);
+                ic.setAlpha(iconShow ? ba * iconAlpha / 100f : 0f);
+                ic.setTranslationX(bx + iconX * d);
+                ic.setTranslationY(by + iconY * d);
+                ic.setRotation(iconRot);
+            } finally {
+                iconSelf = false;
+            }
             st[0] = ic.getScaleX();
             st[1] = bs;
             st[2] = ic.getAlpha();
@@ -1431,6 +1450,59 @@ public class Hook implements IXposedHookLoadPackage {
             applyIconShape(ic);
         }
         return changed;
+    }
+
+    /** True while our own code writes an icon's properties (the setter hooks stay out then). */
+    private static boolean iconSelf;
+
+    /**
+     * The launcher keeps writing the icon's scale / alpha / position itself. Instead of racing it
+     * (which flickered between the two sizes), every such write is turned into the customised
+     * value on the way in, and what the launcher wanted is remembered as the base.
+     */
+    private static void hookIconSetters() {
+        XC_MethodHook hk = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (iconSelf || ICON_STATE.isEmpty()) return;
+                try {
+                    float[] st = ICON_STATE.get(param.thisObject);
+                    if (st == null || !iconCustom()) return;
+                    float a = (Float) param.args[0];
+                    View v = (View) param.thisObject;
+                    float d = v.getResources().getDisplayMetrics().density;
+                    String n = param.method.getName();
+                    float out;
+                    if (n.equals("setScaleX") || n.equals("setScaleY")) {
+                        st[1] = a;
+                        out = a * Math.max(0.05f, iconSize / 100f);
+                        st[0] = out;
+                    } else if (n.equals("setAlpha")) {
+                        st[3] = a;
+                        out = iconShow ? a * iconAlpha / 100f : 0f;
+                        st[2] = out;
+                    } else if (n.equals("setTranslationX")) {
+                        st[5] = a;
+                        out = a + iconX * d;
+                        st[4] = out;
+                    } else {
+                        st[7] = a;
+                        out = a + iconY * d;
+                        st[6] = out;
+                    }
+                    param.args[0] = out;
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        String[] names = {"setScaleX", "setScaleY", "setAlpha", "setTranslationX", "setTranslationY"};
+        for (String n : names) {
+            try {
+                XposedHelpers.findAndHookMethod(View.class, n, float.class, hk);
+            } catch (Throwable t) {
+                logOnce("icon setter " + n + ": " + t);
+            }
+        }
     }
 
     private static boolean iconSettlePending;
@@ -1507,12 +1579,17 @@ public class Hook implements IXposedHookLoadPackage {
     private static void restoreIcon(View ic) {
         float[] st = ICON_STATE.remove(ic);
         if (st != null) {
-            ic.setScaleX(st[1]);
-            ic.setScaleY(st[1]);
-            ic.setAlpha(st[3]);
-            ic.setTranslationX(st[5]);
-            ic.setTranslationY(st[7]);
-            ic.setRotation(0f);
+            iconSelf = true;
+            try {
+                ic.setScaleX(st[1]);
+                ic.setScaleY(st[1]);
+                ic.setAlpha(st[3]);
+                ic.setTranslationX(st[5]);
+                ic.setTranslationY(st[7]);
+                ic.setRotation(0f);
+            } finally {
+                iconSelf = false;
+            }
         }
         restoreIconShape(ic);
     }

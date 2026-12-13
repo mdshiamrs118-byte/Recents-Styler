@@ -143,6 +143,8 @@ final class Layouts {
         float radiusDp;
         /** Slim list: the real app icon's centre (px from the card top) and half height; NaN = unknown. */
         float iconCy = Float.NaN, iconHalf = Float.NaN;
+        /** The icon's reach (left, top, right) in card coordinates incl. its size / move; NaN = unknown. */
+        float iconL = Float.NaN, iconT = Float.NaN, iconR = Float.NaN;
         /** Values of the current style's own options, by key (missing = default). */
         java.util.Map<String, Integer> opt = new java.util.HashMap<>();
     }
@@ -309,6 +311,10 @@ final class Layouts {
                     o.clipRight = w0 - o.clipLeft;
                     o.clipTop = 0f;
                     o.clipBottom = vh;
+                    // the window also covers the app icon (it sits on the card's top edge)
+                    if (!Float.isNaN(p.iconT)) o.clipTop = Math.min(0f, p.iconT);
+                    if (!Float.isNaN(p.iconL)) o.clipLeft = Math.min(o.clipLeft, p.iconL);
+                    if (!Float.isNaN(p.iconR)) o.clipRight = Math.max(o.clipRight, p.iconR);
                 }
                 o.alpha = clamp(1f - Math.abs(po) * 0.5f, 0f, 1f);
                 o.visible = Math.abs(po) < 1f;
