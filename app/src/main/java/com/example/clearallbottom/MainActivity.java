@@ -168,19 +168,6 @@ public class MainActivity extends Activity {
         TextView title = text("Recents Styler", 22, TEXT, true);
         titleRow.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView adv = text("Advanced", 12, TEXT, true);
-        adv.setPadding(dp(12), dp(6), dp(12), dp(6));
-        adv.setBackground(round(CARD, 16));
-        adv.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showAdvancedDialog();
-            }
-        });
-        LinearLayout.LayoutParams advLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        advLp.rightMargin = dp(8);
-        titleRow.addView(adv, advLp);
         titleRow.addView(statusChip());
         page.addView(titleRow);
 
@@ -1155,10 +1142,6 @@ public class MainActivity extends Activity {
         return lp;
     }
 
-    /** Slider ranges as built in the app, and their labels, filled in as the tabs are built. */
-    private final Map<String, int[]> sliderRanges = new LinkedHashMap<>();
-    private final Map<String, String> sliderLabels = new LinkedHashMap<>();
-
     private int rangeMin(String key, int def) {
         return meta.getInt("rmin_" + key, def);
     }
@@ -1168,10 +1151,8 @@ public class MainActivity extends Activity {
     }
 
     private void slider(LinearLayout card, final String key, final String label,
-                        final int origMin, int origMax, int def, final String unit,
+                        final int origMin, final int origMax, int def, final String unit,
                         final String zeroLabel) {
-        sliderRanges.put(key, new int[]{origMin, origMax});
-        sliderLabels.put(key, label);
         int lo = rangeMin(key, origMin), hi = rangeMax(key, origMax);
         if (hi <= lo) {
             lo = origMin;
@@ -1187,6 +1168,14 @@ public class MainActivity extends Activity {
         final TextView val = text("", 13, ACCENT, true);
         val.setPadding(dp(10), dp(3), dp(10), dp(3));
         val.setBackground(round(0xFF1F4A3F, 12));
+        // hold the value to change this slider's lowest / highest value
+        val.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showRangeDialog(key, label, origMin, origMax);
+                return true;
+            }
+        });
         head.addView(val);
         card.addView(head);
 
@@ -1221,111 +1210,79 @@ public class MainActivity extends Activity {
         card.addView(sb, lp);
     }
 
-    /** Builds every tab that has sliders once, off screen, so all of them are known. */
-    private void collectSliders() {
-        LinearLayout savedContent = content;
-        RamView savedRam = ramPreview;
-        List<RamView> savedDemos = ramDemos;
-        List<View> savedRows = ramRows;
-        content = new LinearLayout(this);
-        try {
-            buildCardsTab();
-            buildButtonTab();
-            buildRamTab();
-            for (int st : STYLE_ORDER) {
-                if (Layouts.options(st).length > 0) buildStylePage(st);
-            }
-        } finally {
-            content = savedContent;
-            ramPreview = savedRam;
-            ramDemos = savedDemos;
-            ramRows = savedRows;
+    /** Rebuilds what is on screen (keeping the scroll position) after a slider's range changed. */
+    private void rebuildCurrent() {
+        final int y = contentScroll != null ? contentScroll.getScrollY() : 0;
+        if (subStyle >= 0) openStylePage(subStyle); else selectTab(tab);
+        if (contentScroll != null) {
+            contentScroll.post(new Runnable() {
+                @Override
+                public void run() {
+                    contentScroll.scrollTo(0, y);
+                }
+            });
         }
     }
 
-    private void showAdvancedDialog() {
-        collectSliders();
-        final List<String> keys = new ArrayList<>(sliderRanges.keySet());
-        final EditText[] mins = new EditText[keys.size()];
-        final EditText[] maxs = new EditText[keys.size()];
-
+    /** Opens when a slider's value is held: its lowest and highest value can be typed in. */
+    private void showRangeDialog(final String key, String label, final int origMin,
+                                 final int origMax) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(8), dp(20), dp(8));
-        TextView intro = text("Set the lowest and highest value of every slider. "
-                + "Values you already saved are kept.", 12, SUB, false);
-        intro.setPadding(0, 0, 0, dp(6));
-        box.addView(intro);
-        for (int i = 0; i < keys.size(); i++) {
-            String k = keys.get(i);
-            int[] o = sliderRanges.get(k);
-            box.addView(text(sliderLabels.get(k), 14, TEXT, true));
-            TextView orig = text("Default range " + o[0] + " to " + o[1], 11, SUB, false);
-            box.addView(orig);
-            LinearLayout row = new LinearLayout(this);
-            row.setPadding(0, dp(4), 0, dp(12));
-            mins[i] = rangeField("Min", rangeMin(k, o[0]));
-            maxs[i] = rangeField("Max", rangeMax(k, o[1]));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.rightMargin = dp(8);
-            row.addView(mins[i], lp);
-            row.addView(maxs[i], new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            box.addView(row);
-        }
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView info = text("Lowest and highest value of this slider. Default range: "
+                + origMin + " to " + origMax + ". The value you set is kept.", 12, SUB, false);
+        info.setPadding(0, 0, 0, dp(8));
+        box.addView(info);
+        LinearLayout row = new LinearLayout(this);
+        final EditText mn = rangeField("Min", rangeMin(key, origMin));
+        final EditText mx = rangeField("Max", rangeMax(key, origMax));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = dp(8);
+        row.addView(mn, lp);
+        row.addView(mx, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(row);
 
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("Advanced: slider limits")
-                .setView(sv)
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(label)
+                .setView(box)
                 .setPositiveButton("Save", null)
-                .setNeutralButton("Reset all", null)
+                .setNeutralButton("Reset range", null)
                 .setNegativeButton("Cancel", null)
                 .create();
         dlg.show();
-        final AlertDialog fd = dlg;
         dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                SharedPreferences.Editor ed = meta.edit();
-                for (int i = 0; i < keys.size(); i++) {
-                    String k = keys.get(i);
-                    int[] o = sliderRanges.get(k);
-                    int lo, hi;
-                    try {
-                        lo = Integer.parseInt(mins[i].getText().toString().trim());
-                        hi = Integer.parseInt(maxs[i].getText().toString().trim());
-                    } catch (NumberFormatException e) {
-                        Toast.makeText(MainActivity.this, "\"" + sliderLabels.get(k)
-                                + "\": enter whole numbers", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    if (hi <= lo) {
-                        Toast.makeText(MainActivity.this, "\"" + sliderLabels.get(k)
-                                + "\": max must be higher than min", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    if (lo == o[0]) ed.remove("rmin_" + k); else ed.putInt("rmin_" + k, lo);
-                    if (hi == o[1]) ed.remove("rmax_" + k); else ed.putInt("rmax_" + k, hi);
+                int lo, hi;
+                try {
+                    lo = Integer.parseInt(mn.getText().toString().trim());
+                    hi = Integer.parseInt(mx.getText().toString().trim());
+                } catch (NumberFormatException e) {
+                    Toast.makeText(MainActivity.this, "Enter whole numbers",
+                            Toast.LENGTH_SHORT).show();
+                    return;
                 }
+                if (hi <= lo) {
+                    Toast.makeText(MainActivity.this, "Max must be higher than min",
+                            Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                SharedPreferences.Editor ed = meta.edit();
+                if (lo == origMin) ed.remove("rmin_" + key); else ed.putInt("rmin_" + key, lo);
+                if (hi == origMax) ed.remove("rmax_" + key); else ed.putInt("rmax_" + key, hi);
                 ed.apply();
-                fd.dismiss();
-                selectTab(tab);
+                dlg.dismiss();
+                rebuildCurrent();
             }
         });
         dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                SharedPreferences.Editor ed = meta.edit();
-                for (String k : keys) {
-                    ed.remove("rmin_" + k);
-                    ed.remove("rmax_" + k);
-                }
-                ed.apply();
-                fd.dismiss();
-                selectTab(tab);
+                meta.edit().remove("rmin_" + key).remove("rmax_" + key).apply();
+                dlg.dismiss();
+                rebuildCurrent();
             }
         });
     }

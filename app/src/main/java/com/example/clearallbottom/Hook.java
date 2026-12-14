@@ -1478,6 +1478,11 @@ public class Hook implements IXposedHookLoadPackage {
     private static final WeakHashMap<View, float[]> ICON_STATE = new WeakHashMap<>();
     private static final WeakHashMap<View, Object[]> ICON_SHAPE = new WeakHashMap<>();
 
+    /** Icon handling is needed: custom settings, or tilted cards (their icon is kept inside). */
+    private static boolean iconActive() {
+        return iconCustom() || !LAYERED.isEmpty();
+    }
+
     private static boolean iconCustom() {
         return iconSize != 100 || iconShape != 0 || iconRot != 0 || iconX != 0 || iconY != 0
                 || iconAlpha != 100 || !iconShow;
@@ -1486,7 +1491,7 @@ public class Hook implements IXposedHookLoadPackage {
     /** Size, shape, rotation, position and opacity of the app icon on every card. */
     private static boolean applyIcons(ViewGroup rv) {
         boolean changed = false;
-        boolean custom = iconCustom();
+        boolean custom = iconActive();
         if (!custom && ICON_STATE.isEmpty() && ICON_SHAPE.isEmpty()) return false;
         float d = rv.getResources().getDisplayMetrics().density;
         for (int i = 0; i < rv.getChildCount(); i++) {
@@ -1500,7 +1505,7 @@ public class Hook implements IXposedHookLoadPackage {
                 continue;
             }
             if (st == null) {
-                st = new float[]{Float.NaN, 1f, Float.NaN, 1f, Float.NaN, 0f, Float.NaN, 0f};
+                st = new float[]{Float.NaN, 1f, Float.NaN, 1f, Float.NaN, 0f, Float.NaN, 0f, 0f, 0f};
                 ICON_STATE.put(ic, st);
             }
             if (ic.getScaleX() != st[0] || ic.getAlpha() != st[2]
@@ -1521,6 +1526,21 @@ public class Hook implements IXposedHookLoadPackage {
                 ic.setTranslationX(bx + iconX * d);
                 ic.setTranslationY(by + iconY * d);
                 ic.setRotation(iconRot);
+                // A tilted / rotated card is drawn through an offscreen layer that only shows what
+                // is inside the card's own bounds, so an icon sticking out of it was cut off.
+                // Such cards keep their icon inside instead.
+                st[8] = 0f;
+                st[9] = 0f;
+                if (LAYERED.contains(card)) {
+                    RectF r = new RectF(0f, 0f, ic.getWidth(), ic.getHeight());
+                    ic.getMatrix().mapRect(r);
+                    r.offset(ic.getLeft(), ic.getTop());
+                    float cw = card.getWidth(), chh = card.getHeight();
+                    if (r.left < 0f) st[8] = -r.left; else if (r.right > cw) st[8] = cw - r.right;
+                    if (r.top < 0f) st[9] = -r.top; else if (r.bottom > chh) st[9] = chh - r.bottom;
+                    if (st[8] != 0f) ic.setTranslationX(ic.getTranslationX() + st[8]);
+                    if (st[9] != 0f) ic.setTranslationY(ic.getTranslationY() + st[9]);
+                }
             } finally {
                 iconSelf = false;
             }
@@ -1552,7 +1572,7 @@ public class Hook implements IXposedHookLoadPackage {
                 if (iconSelf || ICON_STATE.isEmpty()) return;
                 try {
                     float[] st = ICON_STATE.get(param.thisObject);
-                    if (st == null || !iconCustom()) return;
+                    if (st == null || !iconActive()) return;
                     float a = (Float) param.args[0];
                     View v = (View) param.thisObject;
                     float d = v.getResources().getDisplayMetrics().density;
@@ -1568,11 +1588,11 @@ public class Hook implements IXposedHookLoadPackage {
                         st[2] = out;
                     } else if (n.equals("setTranslationX")) {
                         st[5] = a;
-                        out = a + iconX * d;
+                        out = a + iconX * d + st[8];
                         st[4] = out;
                     } else {
                         st[7] = a;
-                        out = a + iconY * d;
+                        out = a + iconY * d + st[9];
                         st[6] = out;
                     }
                     param.args[0] = out;
@@ -1599,7 +1619,7 @@ public class Hook implements IXposedHookLoadPackage {
      * Re-applies the settings a moment after drawing stopped, until the launcher stops writing.
      */
     private static void scheduleIconSettle(final ViewGroup rv) {
-        if (iconSettlePending || !iconCustom()) return;
+        if (iconSettlePending || !iconActive()) return;
         iconSettlePending = true;
         iconSettleTries = 0;
         rv.postDelayed(new Runnable() {
