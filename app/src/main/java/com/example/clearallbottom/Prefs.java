@@ -39,6 +39,9 @@ public final class Prefs {
     public static final String K_FLAT = "flat_tilt";
     public static final String K_TAP_HOME = "tap_home";
     public static final String K_DEBUG = "debug_log";
+    public static final String K_OPEN_DIR = "open_dir";
+    public static final String K_OPEN_DELAY = "open_delay";
+    public static final String K_OPEN_MS = "open_ms";
     public static final String K_ICON_SHOW = "icon_show";
     public static final String K_ICON_SIZE = "icon_size";
     public static final String K_ICON_SHAPE = "icon_shape";
@@ -104,6 +107,10 @@ public final class Prefs {
     public static final boolean D_FLAT = false;
     public static final boolean D_TAP_HOME = true;
     public static final boolean D_DEBUG = false;
+    /** 0 auto (per style), 1 off, 2 from left, 3 from right, 4 from top, 5 from bottom */
+    public static final int D_OPEN_DIR = 0;
+    public static final int D_OPEN_DELAY = 40;
+    public static final int D_OPEN_MS = 340;
     public static final boolean D_ICON_SHOW = true;
     public static final int D_ICON_SIZE = 100;
     /** 0 stock, 1 circle, 2 squircle, 3 rounded square, 4 square */

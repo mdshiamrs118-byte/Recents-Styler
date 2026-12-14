@@ -662,6 +662,17 @@ public class MainActivity extends Activity {
         slider(c, Prefs.K_ICON_ALPHA, "Icon opacity", 10, 100, Prefs.D_ICON_ALPHA, "%", null);
         note(c, "Negative moves the icon left / up, positive moves it right / down.");
 
+        c = section(card, "Opening animation",
+                "How the cards come in when Recents opens (Grid, Vertical / Slim list, Wheel and "
+                        + "the other newer styles)");
+        chipsRow(c, Prefs.K_OPEN_DIR, "Slide in from",
+                new String[]{"Auto", "Off", "Left", "Right", "Top", "Bottom"}, Prefs.D_OPEN_DIR);
+        slider(c, Prefs.K_OPEN_DELAY, "Delay between cards", 0, 150, Prefs.D_OPEN_DELAY, " ms",
+                "None");
+        slider(c, Prefs.K_OPEN_MS, "Slide time", 100, 900, Prefs.D_OPEN_MS, " ms", null);
+        note(c, "Auto picks a direction that suits each style: Grid from the bottom, Slim list "
+                + "from the left, the others from the right.");
+
         c = section(card, "Transition", "Animation from the stock size");
         toggle(c, Prefs.K_TRANS_ON, "Smooth transition",
                 "Animate from stock size to custom size (off = custom size right away)",

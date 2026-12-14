@@ -86,6 +86,8 @@ public class Hook implements IXposedHookLoadPackage {
     private static volatile boolean flatTilt = Prefs.D_FLAT;
     private static volatile boolean tapHome = Prefs.D_TAP_HOME;
     private static volatile boolean debugOn = Prefs.D_DEBUG;
+    private static volatile int openDir = Prefs.D_OPEN_DIR, openDelay = Prefs.D_OPEN_DELAY,
+            openMs = Prefs.D_OPEN_MS;
     private static volatile boolean iconShow = Prefs.D_ICON_SHOW;
     private static volatile int iconSize = Prefs.D_ICON_SIZE, iconShape = Prefs.D_ICON_SHAPE,
             iconRound = Prefs.D_ICON_ROUND, iconRot = Prefs.D_ICON_ROT, iconX = Prefs.D_ICON_X,
@@ -240,6 +242,9 @@ public class Hook implements IXposedHookLoadPackage {
         flatTilt = xp.getBoolean(Prefs.K_FLAT, Prefs.D_FLAT);
         tapHome = xp.getBoolean(Prefs.K_TAP_HOME, Prefs.D_TAP_HOME);
         debugOn = xp.getBoolean(Prefs.K_DEBUG, Prefs.D_DEBUG);
+        openDir = xp.getInt(Prefs.K_OPEN_DIR, Prefs.D_OPEN_DIR);
+        openDelay = xp.getInt(Prefs.K_OPEN_DELAY, Prefs.D_OPEN_DELAY);
+        openMs = xp.getInt(Prefs.K_OPEN_MS, Prefs.D_OPEN_MS);
         iconShow = xp.getBoolean(Prefs.K_ICON_SHOW, Prefs.D_ICON_SHOW);
         iconSize = xp.getInt(Prefs.K_ICON_SIZE, Prefs.D_ICON_SIZE);
         iconShape = xp.getInt(Prefs.K_ICON_SHAPE, Prefs.D_ICON_SHAPE);
@@ -761,6 +766,45 @@ public class Hook implements IXposedHookLoadPackage {
         return p;
     }
 
+    // ---------------- opening animation of the newer styles ----------------
+    private static final WeakHashMap<View, long[]> INTRO = new WeakHashMap<>();
+
+    /** 0 off, 1 from the left, 2 from the right, 3 from the top, 4 from the bottom. */
+    private static int introDirection() {
+        int d = openDir;
+        if (d == 1) return 0;
+        if (d >= 2) return d - 1;
+        switch (style) {                       // Auto: a direction that suits the style
+            case Prefs.STYLE_GRID: return 4;
+            case Prefs.STYLE_SLIM: return 1;
+            default: return 2;
+        }
+    }
+
+    /**
+     * Slide-in progress of one card, 0 = still off screen, 1 = in place. Cards come one after
+     * another (k = their turn), starting when Recents opens or when the card itself appears.
+     */
+    private static float introProgress(View c, long now, int k) {
+        boolean vis = c.getVisibility() == View.VISIBLE && baseAlpha(c) > 0.02f;
+        long[] an = INTRO.get(c);
+        if (an == null) {
+            an = new long[]{0L, vis ? 1L : 0L};
+            INTRO.put(c, an);
+        }
+        if (vis && an[1] == 0L) an[0] = now;
+        an[1] = vis ? 1L : 0L;
+        long start = Math.max(an[0], rvShownAt);
+        if (start <= 0L) return 1f;
+        long delay = Math.min(Math.max(0, k), 12) * (long) Math.max(0, openDelay);
+        float x = (now - start - delay) / (float) Math.max(80, openMs);
+        if (x >= 1f) return 1f;
+        animating = true; // keeps frames coming until it has finished
+        x = Math.max(0f, x);
+        float inv = 1f - x;
+        return 1f - inv * inv * inv;
+    }
+
     private static void layoutNewStyle(ViewGroup rv, List<View> cards, float step, float rvCenter,
                                        float density, boolean apply,
                                        IdentityHashMap<View, Float> key, long now) {
@@ -786,6 +830,34 @@ public class Hook implements IXposedHookLoadPackage {
 
         Layouts.Params p = layoutParams(density);
         curParams = p;
+        // opening animation: which card has its turn when
+        final int introDir = introDirection();
+        IdentityHashMap<View, Integer> introOrder = null;
+        if (introDir != 0) {
+            introOrder = new IdentityHashMap<>();
+            if (style == Prefs.STYLE_GRID) {
+                int cap = Math.max(1, Math.round(Layouts.v(p, "g_cols"))
+                        * Math.round(Layouts.v(p, "g_rows")));
+                boolean newestFirst = Layouts.v(p, "g_new") > 0f;
+                for (View c : cards) {
+                    int L = newestFirst ? n - 1 - rank.get(c) : rank.get(c);
+                    introOrder.put(c, L % cap); // reading order within the page
+                }
+            } else {
+                List<View> byDist = new ArrayList<>(cards);
+                final ViewGroup frv = rv;
+                final float fc = rvCenter, fs = step;
+                Collections.sort(byDist, new Comparator<View>() {
+                    @Override
+                    public int compare(View a, View b) {
+                        float da = Math.abs((a.getLeft() + a.getWidth() / 2f - frv.getScrollX() - fc) / fs);
+                        float db = Math.abs((b.getLeft() + b.getWidth() / 2f - frv.getScrollX() - fc) / fs);
+                        return Float.compare(da, db);
+                    }
+                });
+                for (int i = 0; i < byDist.size(); i++) introOrder.put(byDist.get(i), i);
+            }
+        }
         float sizeX = widthPct / 100f, sizeY = heightPct / 100f;
         float yOff = yOffDp * density;
         recentsRef = new java.lang.ref.WeakReference<>(rv);
@@ -835,6 +907,8 @@ public class Hook implements IXposedHookLoadPackage {
                 p.iconR = Float.NaN;
             }
             float pr = apply ? sizeProgress(c, now) : 1f;
+            float ip = (apply && introOrder != null)
+                    ? introProgress(c, now, introOrder.get(c)) : 1f;
             float curX = 1f + (sizeX - 1f) * pr;
             float curY = 1f + (sizeY - 1f) * pr;
             Layouts.Out o = Layouts.compute(style, p, curX, curY, rv.getWidth(), rv.getHeight(),
@@ -869,8 +943,19 @@ public class Hook implements IXposedHookLoadPackage {
             }
             float gy = glideOffsetY(c, now);
             float gx = glideOffset(c, now);
-            applyCard(c, o.sx, o.sy, o.dx - tLayout * step + gx, dyT + gy, o.alpha, o.rotY,
-                    o.rotZ, o.rotX, o.pivot, o.pivotY, density);
+            float ex = 0f, ey = 0f, ea = 1f;
+            if (ip < 1f) { // still sliding in
+                float e = 1f - ip;
+                switch (introDir) {
+                    case 1: ex = -e * rv.getWidth(); break;
+                    case 2: ex = e * rv.getWidth(); break;
+                    case 3: ey = -e * rv.getHeight(); break;
+                    default: ey = e * rv.getHeight(); break;
+                }
+                ea = Math.min(1f, ip * 2.2f);
+            }
+            applyCard(c, o.sx, o.sy, o.dx - tLayout * step + gx + ex, dyT + gy + ey,
+                    o.alpha * ea, o.rotY, o.rotZ, o.rotX, o.pivot, o.pivotY, density);
             applyRadius(c, density);
             setClip(c, o.clipLeft, o.clipTop, o.clipRight, o.clipBottom);
             if (style == Prefs.STYLE_SLIM) {
